@@ -1,0 +1,152 @@
+import AppKit
+import Carbon.HIToolbox
+import ClaudeSnapCore
+import SwiftUI
+
+/// NSTextView that routes Return, Cmd+Return, Cmd+T, Cmd+E and Escape through
+/// KeyAction instead of the default text handling.
+final class ComposerTextView: NSTextView {
+    var onKeyAction: (KeyAction) -> Bool = { _ in false }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.makeFirstResponder(self)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if !handle(event) { super.keyDown(with: event) }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        return handle(event) || handleEditingShortcut(event) || super.performKeyEquivalent(with: event)
+    }
+
+    /// ClaudeSnap never becomes the active app, so the main menu's Edit
+    /// shortcuts may not fire; handle the common ones here.
+    private func handleEditingShortcut(_ event: NSEvent) -> Bool {
+        let modifiers = Self.modifiers(of: event)
+        guard modifiers == [.command] || modifiers == [.command, .shift],
+              let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
+        switch (key, modifiers.contains(.shift)) {
+        case ("c", false): copy(nil)
+        case ("x", false): cut(nil)
+        case ("v", false): pasteAsPlainText(nil)
+        case ("a", false): selectAll(nil)
+        case ("z", false): undoManager?.undo()
+        case ("z", true): undoManager?.redo()
+        default: return false
+        }
+        return true
+    }
+
+    private func handle(_ event: NSEvent) -> Bool {
+        // Let input methods (e.g. Japanese) confirm their text with Return.
+        guard !hasMarkedText(), let input = Self.keyInput(for: event) else { return false }
+        let action = KeyAction.resolve(input, modifiers: Self.modifiers(of: event))
+        if action == .insertNewline {
+            insertNewlineIgnoringFieldEditor(nil)
+            return true
+        }
+        return onKeyAction(action)
+    }
+
+    static func keyInput(for event: NSEvent) -> KeyInput? {
+        switch Int(event.keyCode) {
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            return .returnKey
+        case kVK_Escape:
+            return .escape
+        default:
+            guard let characters = event.charactersIgnoringModifiers, !characters.isEmpty else { return nil }
+            return .character(characters)
+        }
+    }
+
+    static func modifiers(of event: NSEvent) -> KeyModifiers {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        var result: KeyModifiers = []
+        if flags.contains(.command) { result.insert(.command) }
+        if flags.contains(.shift) { result.insert(.shift) }
+        if flags.contains(.option) { result.insert(.option) }
+        if flags.contains(.control) { result.insert(.control) }
+        return result
+    }
+}
+
+/// SwiftUI wrapper that grows with its content up to a maximum height.
+struct ComposerTextEditor: NSViewRepresentable {
+    let text: String
+    @Binding var contentHeight: CGFloat
+    let onTextChange: (String) -> Void
+    let onKeyAction: (KeyAction) -> Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSTextView.scrollableTextView()
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+
+        // A zero-sized text view would wrap after every character: size it to
+        // the scroll view and let it grow vertically.
+        let contentSize = scrollView.contentSize
+        let textView = ComposerTextView(frame: NSRect(origin: .zero, size: contentSize))
+        textView.minSize = NSSize(width: 0, height: contentSize.height)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.containerSize = NSSize(width: contentSize.width, height: CGFloat.greatestFiniteMagnitude)
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.drawsBackground = false
+        textView.font = .systemFont(ofSize: 15)
+        textView.textColor = Theme.textNS
+        textView.insertionPointColor = Theme.accentNS
+        textView.selectedTextAttributes = [.backgroundColor: Theme.accentNS.withAlphaComponent(0.3)]
+        textView.textContainerInset = NSSize(width: 0, height: 2)
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.delegate = context.coordinator
+        textView.onKeyAction = onKeyAction
+        textView.string = text
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = scrollView.documentView as? ComposerTextView else { return }
+        textView.onKeyAction = onKeyAction
+        if textView.string != text { textView.string = text }
+        context.coordinator.measure(textView)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ComposerTextEditor
+
+        init(parent: ComposerTextEditor) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            parent.onTextChange(textView.string)
+            measure(textView)
+        }
+
+        func measure(_ textView: NSTextView) {
+            guard let container = textView.textContainer, let layout = textView.layoutManager else { return }
+            layout.ensureLayout(for: container)
+            let height = ceil(layout.usedRect(for: container).height + textView.textContainerInset.height * 2)
+            if abs(height - parent.contentHeight) > 0.5 {
+                // Defer: SwiftUI state must not change during a view update.
+                Task { @MainActor in self.parent.contentHeight = height }
+            }
+        }
+    }
+}

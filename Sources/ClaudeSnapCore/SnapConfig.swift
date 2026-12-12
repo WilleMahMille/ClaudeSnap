@@ -1,0 +1,177 @@
+import Foundation
+
+/// Where a snap goes when it is sent.
+public enum EnvironmentKind: String, Codable, Sendable, CaseIterable {
+    /// Runs the `claude` CLI in a new terminal window. Sends immediately;
+    /// supports worktrees.
+    case terminal
+    /// Opens a prefilled Claude Code draft in the Claude desktop app via
+    /// claude://code/new. The draft is not sent and has no worktree option.
+    case desktop
+}
+
+public struct SnapEnvironment: Codable, Sendable, Equatable {
+    public var name: String
+    public var kind: EnvironmentKind
+    public var folder: String
+
+    public init(name: String, kind: EnvironmentKind, folder: String) {
+        self.name = name
+        self.kind = kind
+        self.folder = folder
+    }
+
+    public var supportsWorktree: Bool { kind == .terminal }
+
+    private enum CodingKeys: String, CodingKey { case name, kind, folder }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        kind = try container.decodeIfPresent(EnvironmentKind.self, forKey: .kind) ?? .terminal
+        folder = try container.decode(String.self, forKey: .folder)
+    }
+}
+
+public struct SnapConfig: Codable, Sendable, Equatable {
+    public static let defaultHotkey = "cmd+shift+space"
+
+    public var hotkey: String
+    /// Command line used to start Claude Code. Runs in an interactive login
+    /// shell, so shell aliases and PATH from your rc files apply.
+    public var claudeCommand: String
+    public var shell: String
+    public var terminalBundleID: String
+    public var worktreeByDefault: Bool
+    public var environments: [SnapEnvironment]
+
+    public static let defaults = SnapConfig(
+        hotkey: defaultHotkey,
+        claudeCommand: "claude",
+        shell: "/bin/zsh",
+        terminalBundleID: "com.apple.Terminal",
+        worktreeByDefault: false,
+        environments: [
+            SnapEnvironment(name: "Home", kind: .terminal, folder: "~"),
+            SnapEnvironment(name: "Claude Desktop", kind: .desktop, folder: "~"),
+        ]
+    )
+
+    public init(
+        hotkey: String,
+        claudeCommand: String,
+        shell: String,
+        terminalBundleID: String,
+        worktreeByDefault: Bool,
+        environments: [SnapEnvironment]
+    ) {
+        self.hotkey = hotkey
+        self.claudeCommand = claudeCommand
+        self.shell = shell
+        self.terminalBundleID = terminalBundleID
+        self.worktreeByDefault = worktreeByDefault
+        self.environments = environments
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case hotkey, claudeCommand, shell, terminalBundleID, worktreeByDefault, environments
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = SnapConfig.defaults
+        hotkey = try c.decodeIfPresent(String.self, forKey: .hotkey) ?? d.hotkey
+        claudeCommand = try c.decodeIfPresent(String.self, forKey: .claudeCommand) ?? d.claudeCommand
+        shell = try c.decodeIfPresent(String.self, forKey: .shell) ?? d.shell
+        terminalBundleID = try c.decodeIfPresent(String.self, forKey: .terminalBundleID) ?? d.terminalBundleID
+        worktreeByDefault = try c.decodeIfPresent(Bool.self, forKey: .worktreeByDefault) ?? d.worktreeByDefault
+        environments = try c.decodeIfPresent([SnapEnvironment].self, forKey: .environments) ?? d.environments
+    }
+
+    // MARK: - Serialization
+
+    public enum ConfigError: Error, Equatable, CustomStringConvertible {
+        case unreadable(String)
+        case invalid(String)
+
+        public var description: String {
+            switch self {
+            case .unreadable(let detail): return "Config file could not be read: \(detail)"
+            case .invalid(let detail): return "Config is invalid: \(detail)"
+            }
+        }
+    }
+
+    public static func decode(_ data: Data) throws -> SnapConfig {
+        do {
+            return try JSONDecoder().decode(SnapConfig.self, from: data)
+        } catch let error as DecodingError {
+            throw ConfigError.unreadable(describe(error))
+        } catch {
+            throw ConfigError.unreadable(error.localizedDescription)
+        }
+    }
+
+    public func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(self)
+    }
+
+    // MARK: - Validation
+
+    public func validate() throws {
+        do {
+            _ = try HotkeySpec.parse(hotkey)
+        } catch let error as HotkeySpec.ParseError {
+            throw ConfigError.invalid("hotkey \"\(hotkey)\": \(error)")
+        }
+        guard !claudeCommand.trimmingCharacters(in: .whitespaces).isEmpty else {
+            throw ConfigError.invalid("claudeCommand is empty.")
+        }
+        guard shell.hasPrefix("/") else {
+            throw ConfigError.invalid("shell must be an absolute path, got \"\(shell)\".")
+        }
+        guard !environments.isEmpty else {
+            throw ConfigError.invalid("add at least one environment.")
+        }
+        for (index, env) in environments.enumerated() {
+            try Self.validate(env, index: index)
+        }
+    }
+
+    private static func validate(_ env: SnapEnvironment, index: Int) throws {
+        guard !env.name.trimmingCharacters(in: .whitespaces).isEmpty else {
+            throw ConfigError.invalid("environment #\(index + 1) has no name.")
+        }
+        guard env.folder.hasPrefix("/") || env.folder == "~" || env.folder.hasPrefix("~/") else {
+            throw ConfigError.invalid("environment \"\(env.name)\": folder must start with / or ~/.")
+        }
+    }
+
+    private static func describe(_ error: DecodingError) -> String {
+        switch error {
+        case .dataCorrupted(let context):
+            return "not valid JSON (\(context.debugDescription))"
+        case .keyNotFound(let key, let context):
+            return "missing \"\(key.stringValue)\" at \(path(context))"
+        case .typeMismatch(_, let context), .valueNotFound(_, let context):
+            return "\(context.debugDescription) at \(path(context))"
+        @unknown default:
+            return error.localizedDescription
+        }
+    }
+
+    private static func path(_ context: DecodingError.Context) -> String {
+        let parts = context.codingPath.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }
+        return parts.isEmpty ? "top level" : parts.joined(separator: ".")
+    }
+}
+
+public enum PathExpansion {
+    public static func expand(_ path: String, home: String) -> String {
+        if path == "~" { return home }
+        if path.hasPrefix("~/") { return home + path.dropFirst(1) }
+        return path
+    }
+}

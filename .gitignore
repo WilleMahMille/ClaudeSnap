@@ -1,0 +1,7 @@
+.build/
+.signing/
+build/
+.swiftpm/
+*.xcuserstate
+.DS_Store
+tmp/
