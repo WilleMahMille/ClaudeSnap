@@ -44,6 +44,8 @@ final class ComposerTextView: NSTextView {
         // Let input methods (e.g. Japanese) confirm their text with Return.
         guard !hasMarkedText(), let input = Self.keyInput(for: event) else { return false }
         let action = KeyAction.resolve(input, modifiers: Self.modifiers(of: event))
+        // With text selected, ⌘C keeps meaning copy.
+        if action == .clearContext, selectedRange().length > 0 { return false }
         if action == .insertNewline {
             insertNewlineIgnoringFieldEditor(nil)
             return true

@@ -2,12 +2,12 @@ import Foundation
 
 /// Where a snap goes when it is sent.
 public enum EnvironmentKind: String, Codable, Sendable, CaseIterable {
-    /// Runs the `claude` CLI in a new terminal window. Sends immediately;
-    /// supports worktrees.
-    case terminal
-    /// Opens a prefilled Claude Code draft in the Claude desktop app via
-    /// claude://code/new. The draft is not sent and has no worktree option.
+    /// Starts a new session in Claude Desktop's Code tab and sends it, in the
+    /// background (driven through Accessibility; the app is not brought forward).
     case desktop
+    /// Starts a background session with the `claude` CLI (`claude --bg`).
+    /// Uses the CLI's own login and folder trust; not shown in the Code tab.
+    case terminal
 }
 
 public struct SnapEnvironment: Codable, Sendable, Equatable {
@@ -21,14 +21,14 @@ public struct SnapEnvironment: Codable, Sendable, Equatable {
         self.folder = folder
     }
 
-    public var supportsWorktree: Bool { kind == .terminal }
+    public var supportsWorktree: Bool { true }
 
     private enum CodingKeys: String, CodingKey { case name, kind, folder }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = try container.decode(String.self, forKey: .name)
-        kind = try container.decodeIfPresent(EnvironmentKind.self, forKey: .kind) ?? .terminal
+        kind = try container.decodeIfPresent(EnvironmentKind.self, forKey: .kind) ?? .desktop
         folder = try container.decode(String.self, forKey: .folder)
     }
 }
@@ -41,40 +41,51 @@ public struct SnapConfig: Codable, Sendable, Equatable {
     /// shell, so shell aliases and PATH from your rc files apply.
     public var claudeCommand: String
     public var shell: String
-    public var terminalBundleID: String
     public var worktreeByDefault: Bool
+    /// Adds every folder Claude Desktop's Code tab has been used in (most
+    /// recent first) after the configured environments.
+    public var detectClaudeDesktopFolders: Bool
     public var environments: [SnapEnvironment]
 
     public static let defaults = SnapConfig(
         hotkey: defaultHotkey,
         claudeCommand: "claude",
         shell: "/bin/zsh",
-        terminalBundleID: "com.apple.Terminal",
         worktreeByDefault: false,
-        environments: [
-            SnapEnvironment(name: "Home", kind: .terminal, folder: "~"),
-            SnapEnvironment(name: "Claude Desktop", kind: .desktop, folder: "~"),
-        ]
+        detectClaudeDesktopFolders: true,
+        environments: []
     )
 
     public init(
         hotkey: String,
         claudeCommand: String,
         shell: String,
-        terminalBundleID: String,
         worktreeByDefault: Bool,
+        detectClaudeDesktopFolders: Bool,
         environments: [SnapEnvironment]
     ) {
         self.hotkey = hotkey
         self.claudeCommand = claudeCommand
         self.shell = shell
-        self.terminalBundleID = terminalBundleID
         self.worktreeByDefault = worktreeByDefault
+        self.detectClaudeDesktopFolders = detectClaudeDesktopFolders
         self.environments = environments
     }
 
+    /// The same settings with a different environment list.
+    public func withEnvironments(_ newEnvironments: [SnapEnvironment]) -> SnapConfig {
+        SnapConfig(
+            hotkey: hotkey,
+            claudeCommand: claudeCommand,
+            shell: shell,
+            worktreeByDefault: worktreeByDefault,
+            detectClaudeDesktopFolders: detectClaudeDesktopFolders,
+            environments: newEnvironments
+        )
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case hotkey, claudeCommand, shell, terminalBundleID, worktreeByDefault, environments
+        case hotkey, claudeCommand, shell, worktreeByDefault, detectClaudeDesktopFolders, environments
     }
 
     public init(from decoder: Decoder) throws {
@@ -83,8 +94,9 @@ public struct SnapConfig: Codable, Sendable, Equatable {
         hotkey = try c.decodeIfPresent(String.self, forKey: .hotkey) ?? d.hotkey
         claudeCommand = try c.decodeIfPresent(String.self, forKey: .claudeCommand) ?? d.claudeCommand
         shell = try c.decodeIfPresent(String.self, forKey: .shell) ?? d.shell
-        terminalBundleID = try c.decodeIfPresent(String.self, forKey: .terminalBundleID) ?? d.terminalBundleID
         worktreeByDefault = try c.decodeIfPresent(Bool.self, forKey: .worktreeByDefault) ?? d.worktreeByDefault
+        detectClaudeDesktopFolders = try c.decodeIfPresent(Bool.self, forKey: .detectClaudeDesktopFolders)
+            ?? d.detectClaudeDesktopFolders
         environments = try c.decodeIfPresent([SnapEnvironment].self, forKey: .environments) ?? d.environments
     }
 
@@ -132,8 +144,8 @@ public struct SnapConfig: Codable, Sendable, Equatable {
         guard shell.hasPrefix("/") else {
             throw ConfigError.invalid("shell must be an absolute path, got \"\(shell)\".")
         }
-        guard !environments.isEmpty else {
-            throw ConfigError.invalid("add at least one environment.")
+        guard detectClaudeDesktopFolders || !environments.isEmpty else {
+            throw ConfigError.invalid("add at least one environment, or turn on detectClaudeDesktopFolders.")
         }
         for (index, env) in environments.enumerated() {
             try Self.validate(env, index: index)

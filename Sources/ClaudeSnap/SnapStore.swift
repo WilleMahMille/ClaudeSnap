@@ -18,12 +18,34 @@ struct SnapFolder {
     }
 
     var promptFile: URL { url.appendingPathComponent("prompt.txt") }
-    var launchScript: URL { url.appendingPathComponent("launch.command") }
 
     func nextScreenshotURL() -> URL {
         let existing = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
         let count = existing.filter { $0.hasPrefix("screenshot-") }.count
         return url.appendingPathComponent("screenshot-\(count + 1).png")
+    }
+
+    /// Claims the next screenshot file name right away (an empty file), so
+    /// the PNG can be written in the background without name clashes.
+    func reserveScreenshotURL() throws -> URL {
+        let target = nextScreenshotURL()
+        guard FileManager.default.createFile(atPath: target.path, contents: nil) else {
+            throw SnapStoreError.cannotCreateImage(target.path)
+        }
+        return target
+    }
+
+    /// Encodes and writes a PNG; safe to call off the main thread.
+    nonisolated static func writePNG(_ image: CGImage, to target: URL) throws {
+        guard let destination = CGImageDestinationCreateWithURL(
+            target as CFURL, UTType.png.identifier as CFString, 1, nil
+        ) else {
+            throw SnapStoreError.cannotCreateImage(target.path)
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            throw SnapStoreError.cannotCreateImage(target.path)
+        }
     }
 
     func writePNG(_ image: CGImage) throws -> URL {

@@ -29,7 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             session.cancel()
             return
         }
-        let newSession = SnapSession(config: config, preferences: preferences, draft: draft) { [weak self] remaining in
+        // Re-read Claude Desktop's folders on every open, so new ones show up.
+        let effective = DesktopFolderScanner.effectiveConfig(config)
+        let newSession = SnapSession(config: effective, preferences: preferences, draft: draft) { [weak self] remaining in
             self?.draft = remaining
             self?.session = nil
         }
@@ -80,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(item("Edit Config…", #selector(openConfig)))
         menu.addItem(item("Reload Config", #selector(reloadConfigFromMenu)))
         menu.addItem(item("Show Snaps Folder", #selector(openSnapsFolder)))
+        menu.addItem(item("Open Send Log", #selector(openSendLog)))
         menu.addItem(item("Screen Recording Settings…", #selector(openScreenRecordingSettings)))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit ClaudeSnap", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -95,6 +98,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openConfig() {
         _ = ConfigStore.load() // creates the file on first use
         NSWorkspace.shared.open(ConfigStore.configURL)
+    }
+
+    @objc private func openSendLog() {
+        if !FileManager.default.fileExists(atPath: SendLog.fileURL.path) {
+            SendLog.step("log created")
+        }
+        NSWorkspace.shared.open(SendLog.fileURL)
     }
 
     @objc private func openSnapsFolder() {

@@ -23,6 +23,9 @@ public enum KeyAction: Sendable, Equatable {
     case toggleWorktree
     case nextEnvironment
     case previousEnvironment
+    /// Drop the text and screenshots (the text view copies instead when
+    /// text is selected).
+    case clearContext
     case cancel
     case passThrough
 
@@ -45,6 +48,8 @@ public enum KeyAction: Sendable, Equatable {
             return .nextEnvironment
         case ("e", [.command, .shift]):
             return .previousEnvironment
+        case ("c", [.command]):
+            return .clearContext
         default:
             return .passThrough
         }

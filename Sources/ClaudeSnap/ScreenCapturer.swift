@@ -67,6 +67,14 @@ enum ScreenCapturer {
         }
     }
 
+    /// The whole display under `point`, for cropping selections out of later.
+    static func captureDisplay(containing point: CGPoint) async throws -> DisplayShot {
+        guard let id = screen(containing: point)?.displayID else { throw CaptureError.offScreen }
+        let bounds = CGDisplayBounds(id)
+        let image = try await capture(rect: bounds, anchor: point)
+        return DisplayShot(image: image, bounds: bounds)
+    }
+
     /// - Parameter point: global Quartz coordinates.
     static func screen(containing point: CGPoint) -> NSScreen? {
         NSScreen.screens.first { screen in
@@ -84,5 +92,24 @@ enum ScreenCapturer {
 extension NSScreen {
     var displayID: CGDirectDisplayID? {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+}
+
+/// A capture of one whole display, taken while the user is still dragging,
+/// so letting go only needs a crop.
+struct DisplayShot {
+    let image: CGImage
+    /// Global Quartz points.
+    let bounds: CGRect
+
+    /// The selection's pixels, or nil if it is not on this display.
+    func crop(_ rect: CGRect) -> CGImage? {
+        guard bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) else { return nil }
+        let pixels = SelectionGeometry.pixelCrop(
+            ofGlobal: rect, inDisplay: bounds,
+            imagePixelSize: CGSize(width: image.width, height: image.height)
+        )
+        guard pixels.width >= 1, pixels.height >= 1 else { return nil }
+        return image.cropping(to: pixels)
     }
 }

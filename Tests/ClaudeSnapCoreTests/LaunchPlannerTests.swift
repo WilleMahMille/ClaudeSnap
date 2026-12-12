@@ -33,75 +33,122 @@ struct LaunchPlannerTests {
         #expect(ShellQuote.single("plain") == "'plain'")
     }
 
-    @Test("Terminal plan cds into the expanded folder and reads the prompt from file")
-    func terminalPlan() throws {
-        let plan = try LaunchPlanner.plan(request(terminalEnv), config: .defaults, home: home, promptFile: promptFile)
-        guard case let .terminal(launch) = plan else {
-            Issue.record("expected terminal plan, got \(plan)")
-            return
+    private func backgroundLaunch(_ request: SnapRequest, config: SnapConfig = .defaults) throws -> BackgroundLaunch {
+        let plan = try LaunchPlanner.plan(request, config: config, home: home, promptFile: promptFile)
+        guard case let .background(launch) = plan else {
+            Issue.record("expected background plan, got \(plan)")
+            throw PlanMismatch()
         }
+        return launch
+    }
+
+    private struct PlanMismatch: Error {}
+
+    @Test("Starts a named background session in the expanded folder, reading the prompt from file")
+    func backgroundPlan() throws {
+        let launch = try backgroundLaunch(request(terminalEnv))
         #expect(launch.folder == "/Users/me/code/my repo")
         #expect(launch.prompt.hasPrefix("why is this red?"))
-        #expect(launch.terminalBundleID == SnapConfig.defaults.terminalBundleID)
-        #expect(launch.script.hasPrefix("#!/bin/sh\n"))
-        #expect(launch.script.contains("cd -- '/Users/me/code/my repo'"))
-        #expect(launch.commandLine == "claude --add-dir '/snaps/abc' -- \"$(cat '/snaps/abc/prompt.txt')\"")
-        #expect(launch.script.contains("-c \(ShellQuote.single(launch.commandLine))"))
-        // The user's prompt text never appears in the script itself.
-        #expect(launch.script.contains("why is this red?") == false)
+        #expect(launch.shell == SnapConfig.defaults.shell)
+        #expect(launch.commandLine == "claude --bg -n 'ClaudeSnap: why is this red?' --add-dir '/snaps/abc' -- \"$(cat '/snaps/abc/prompt.txt')\"")
         #expect(launch.commandLine.contains("-w") == false)
     }
 
     @Test("Worktree toggle adds -w before the prompt separator")
-    func terminalWorktree() throws {
-        let plan = try LaunchPlanner.plan(request(terminalEnv, worktree: true), config: .defaults, home: home, promptFile: promptFile)
-        guard case let .terminal(launch) = plan else {
-            Issue.record("expected terminal plan")
-            return
-        }
-        #expect(launch.commandLine.hasPrefix("claude -w --add-dir '/snaps/abc' -- "))
+    func backgroundWorktree() throws {
+        let launch = try backgroundLaunch(request(terminalEnv, worktree: true))
+        #expect(launch.commandLine.hasPrefix("claude --bg -w -n "))
     }
 
-    @Test("Terminal plan runs through the configured interactive login shell")
-    func terminalShell() throws {
+    @Test("Session name is the first line, shortened and safely quoted")
+    func sessionName() throws {
+        let long = "it's " + String(repeating: "x", count: 80) + "\nsecond line"
+        let launch = try backgroundLaunch(request(terminalEnv, text: long))
+        let name = LaunchPlanner.sessionName(for: long)
+        #expect(name.hasPrefix("ClaudeSnap: it's x"))
+        #expect(name.count <= 60)
+        #expect(name.contains("second") == false)
+        #expect(launch.commandLine.contains("-n \(ShellQuote.single(name))"))
+        #expect(LaunchPlanner.sessionName(for: "  ") == "ClaudeSnap: screenshot")
+    }
+
+    @Test("Uses the configured command and shell")
+    func backgroundShell() throws {
         var config = SnapConfig.defaults
         config.shell = "/opt/homebrew/bin/bash"
         config.claudeCommand = "claude --model opus"
-        let plan = try LaunchPlanner.plan(request(terminalEnv), config: config, home: home, promptFile: promptFile)
-        guard case let .terminal(launch) = plan else {
-            Issue.record("expected terminal plan")
-            return
-        }
-        #expect(launch.script.contains("exec '/opt/homebrew/bin/bash' -i -l -c "))
-        #expect(launch.commandLine.hasPrefix("claude --model opus --add-dir "))
+        let launch = try backgroundLaunch(request(terminalEnv), config: config)
+        #expect(launch.shell == "/opt/homebrew/bin/bash")
+        #expect(launch.commandLine.hasPrefix("claude --model opus --bg "))
     }
 
-    @Test("Text-only terminal plan does not grant the snap folder")
-    func terminalTextOnly() throws {
+    @Test("Checks the login first, so a logged-out CLI fails loudly instead of idling")
+    func loginCheck() throws {
+        var config = SnapConfig.defaults
+        config.claudeCommand = "claude --model opus"
+        let launch = try backgroundLaunch(request(terminalEnv), config: config)
+        #expect(launch.shellScript.contains("\ncommand claude auth status >/dev/null 2>&1 || { echo "))
+        #expect(launch.shellScript.contains(LaunchPlanner.notLoggedInMessage))
+        #expect(launch.shellScript.hasSuffix("\n" + launch.commandLine))
+    }
+
+    @Test("Script marks where shell start-up output ends")
+    func scriptMarker() throws {
+        let launch = try backgroundLaunch(request(terminalEnv))
+        #expect(launch.shellScript.hasPrefix("echo \(LaunchOutput.marker)\n"))
+    }
+
+    @Test("Error text drops shell start-up noise and colour codes")
+    func cleanOutput() {
+        let raw = "GITSTATUS_LOG_LEVEL=DEBUG\n\u{1b}[32mexec zsh\u{1b}[39m\n\(LaunchOutput.marker)\n\u{1b}[31mWorkspace not trusted.\u{1b}[0m\n\n"
+        #expect(LaunchOutput.relevant(raw, maxLines: 4) == "Workspace not trusted.")
+    }
+
+    @Test("Without a marker, the last lines are kept")
+    func cleanOutputNoMarker() {
+        #expect(LaunchOutput.relevant("a\nb\nc", maxLines: 2) == "b\nc")
+    }
+
+    @Test("Text-only plan does not grant the snap folder")
+    func backgroundTextOnly() throws {
         let textOnly = SnapRequest(text: "hi", attachments: [], useWorktree: false, environment: terminalEnv)
-        let plan = try LaunchPlanner.plan(textOnly, config: .defaults, home: home, promptFile: promptFile)
-        guard case let .terminal(launch) = plan else {
-            Issue.record("expected terminal plan")
-            return
-        }
-        #expect(launch.commandLine.hasPrefix("claude -- "))
+        let launch = try backgroundLaunch(textOnly)
+        #expect(launch.commandLine == "claude --bg -n 'ClaudeSnap: hi' -- \"$(cat '/snaps/abc/prompt.txt')\"")
     }
 
-    @Test("Desktop plan builds a claude://code/new draft link")
+    @Test("Desktop plan targets the expanded folder with the prompt and worktree choice")
     func desktopPlan() throws {
-        let plan = try LaunchPlanner.plan(request(desktopEnv), config: .defaults, home: home, promptFile: promptFile)
-        guard case let .desktopURL(url) = plan else {
-            Issue.record("expected desktop plan")
+        let plan = try LaunchPlanner.plan(request(desktopEnv, worktree: true), config: .defaults, home: home, promptFile: promptFile)
+        guard case let .desktop(launch) = plan else {
+            Issue.record("expected desktop plan, got \(plan)")
             return
         }
-        let parts = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        #expect(parts.scheme == "claude")
-        #expect(parts.host == "code")
-        #expect(parts.path == "/new")
-        let items = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") })
-        #expect(items["folder"] == "/Users/me/code/repo")
-        #expect(items["q"]?.hasPrefix("why is this red?") == true)
-        #expect(items["q"]?.contains("/snaps/abc/screenshot-1.png") == true)
+        #expect(launch.folder == "/Users/me/code/repo")
+        #expect(launch.useWorktree)
+        #expect(launch.prompt.hasPrefix("why is this red?"))
+        #expect(launch.prompt.contains("Screenshot: /snaps/abc/screenshot-1.png"))
+    }
+
+    @Test("Prompt readback ignores line-break and whitespace differences")
+    func promptReadback() {
+        #expect(PromptText.sameWords("why?\n\nScreenshot: /a b.png\n", "why?\nScreenshot: /a b.png"))
+        #expect(PromptText.sameWords("why?\u{2028}Screenshot: /a.png", "why?\n\nScreenshot: /a.png"))
+        #expect(PromptText.sameWords("why?", "why not?") == false)
+        #expect(PromptText.sameWords("", "x") == false)
+    }
+
+    @Test("Desktop environments support worktrees")
+    func desktopWorktree() {
+        #expect(desktopEnv.supportsWorktree)
+    }
+
+    @Test("Folder picker label matches the target folder, with ~ expanded")
+    func folderPickerMatch() {
+        #expect(DesktopFolder.pickerShows("Folder: ~/code/repo", folder: "/Users/me/code/repo", home: home))
+        #expect(DesktopFolder.pickerShows("Folder: /Users/me/code/repo/", folder: "/Users/me/code/repo", home: home))
+        #expect(DesktopFolder.pickerShows("Folder: ~/code/repo2", folder: "/Users/me/code/repo", home: home) == false)
+        #expect(DesktopFolder.pickerShows("Model: Opus", folder: "/Users/me/code/repo", home: home) == false)
+        #expect(DesktopFolder.recentName(for: "/Users/me/code/repo") == "repo")
     }
 
     @Test("Refuses to plan an empty request")

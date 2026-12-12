@@ -9,7 +9,16 @@ struct SnapConfigTests {
         let config = SnapConfig.defaults
         #expect(config.hotkey == "cmd+shift+space")
         try config.validate()
-        #expect(config.environments.isEmpty == false)
+        #expect(config.detectClaudeDesktopFolders)
+        #expect(config.environments.isEmpty)
+    }
+
+    @Test("With folder detection off, at least one environment is required")
+    func detectionOffNeedsEnvironment() throws {
+        let off = try SnapConfig.decode(Data(#"{"detectClaudeDesktopFolders":false,"environments":[]}"#.utf8))
+        #expect(throws: SnapConfig.ConfigError.self) { try off.validate() }
+        let on = try SnapConfig.decode(Data(#"{"environments":[]}"#.utf8))
+        try on.validate()
     }
 
     @Test("Missing keys fall back to defaults")
@@ -18,7 +27,7 @@ struct SnapConfigTests {
         let config = try SnapConfig.decode(Data(json.utf8))
         #expect(config.hotkey == SnapConfig.defaultHotkey)
         #expect(config.claudeCommand == "claude")
-        #expect(config.environments == [SnapEnvironment(name: "Repo", kind: .terminal, folder: "~/code/repo")])
+        #expect(config.environments == [SnapEnvironment(name: "Repo", kind: .desktop, folder: "~/code/repo")])
     }
 
     @Test("Round-trips through JSON")
@@ -40,7 +49,6 @@ struct SnapConfigTests {
     }
 
     @Test("Validation catches bad values", arguments: [
-        #"{"environments":[]}"#,
         #"{"environments":[{"name":" ","folder":"/x"}]}"#,
         #"{"environments":[{"name":"A","folder":"relative/path"}]}"#,
         #"{"hotkey":"cmd+banana","environments":[{"name":"A","folder":"/x"}]}"#,

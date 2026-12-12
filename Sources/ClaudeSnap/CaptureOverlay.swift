@@ -30,13 +30,18 @@ final class SelectionOverlay: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    /// - Parameter selection: in global Cocoa coordinates, or nil to hide.
-    func show(selection: CGRect?) {
+    /// - Parameters:
+    ///   - selection: in global Cocoa coordinates, or nil to hide.
+    ///   - keepClear: ClaudeSnap's own windows, never dimmed, so the glass
+    ///     behind them does not change colour mid-drag.
+    func show(selection: CGRect?, keepClear: [CGRect] = []) {
         guard let selection else {
             orderOut(nil)
             return
         }
-        selectionView.selection = selection.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        let toLocal = { (rect: CGRect) in rect.offsetBy(dx: -self.frame.minX, dy: -self.frame.minY) }
+        selectionView.keepClear = keepClear.map(toLocal)
+        selectionView.selection = toLocal(selection)
         if !isVisible { orderFrontRegardless() }
     }
 }
@@ -49,16 +54,18 @@ final class SelectionView: NSView {
         didSet { needsDisplay = true }
     }
 
+    /// Areas left undimmed, in view coordinates.
+    var keepClear: [CGRect] = []
+
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let cutout = selection.intersection(bounds)
 
-        let dim = CGMutablePath()
-        dim.addRect(bounds)
-        if !cutout.isNull { dim.addRect(cutout) }
-        context.addPath(dim)
         context.setFillColor(NSColor.black.withAlphaComponent(Self.dimAlpha).cgColor)
-        context.fillPath(using: .evenOdd)
+        context.fill(bounds)
+        for rect in keepClear + [cutout] where !rect.isNull {
+            context.clear(rect)
+        }
 
         guard !cutout.isNull, !cutout.isEmpty else { return }
         context.setStrokeColor(Theme.accentNS.cgColor)

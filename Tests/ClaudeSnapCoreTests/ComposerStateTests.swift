@@ -26,6 +26,19 @@ struct ComposerStateTests {
         #expect(edited.environmentIndex == 1)
     }
 
+    @Test("Clearing drops text and screenshots but keeps environment and worktree")
+    func clearing() {
+        let state = ComposerState(environmentCount: 3, environmentIndex: 2, useWorktree: true)
+            .withText("draft")
+            .addingAttachment(shot)
+        let cleared = state.clearingContext()
+        #expect(cleared.text.isEmpty)
+        #expect(cleared.attachments.isEmpty)
+        #expect(cleared.environmentIndex == 2)
+        #expect(cleared.useWorktree)
+        #expect(state.text == "draft")
+    }
+
     @Test("Environment selection wraps in both directions")
     func environmentWraps() {
         let state = ComposerState(environmentCount: 2)

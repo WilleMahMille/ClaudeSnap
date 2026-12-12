@@ -42,6 +42,11 @@ public struct ComposerState: Sendable, Equatable {
         return copy(attachments: attachments.enumerated().filter { $0.offset != index }.map(\.element))
     }
 
+    /// Empty text and no screenshots; environment and worktree stay.
+    public func clearingContext() -> ComposerState {
+        copy(text: "", attachments: [])
+    }
+
     public func togglingWorktree() -> ComposerState {
         copy(useWorktree: !useWorktree)
     }

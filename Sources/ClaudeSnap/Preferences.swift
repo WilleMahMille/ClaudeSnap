@@ -4,6 +4,7 @@ import Foundation
 /// Remembers the last environment and worktree choice between snaps.
 struct Preferences {
     private static let environmentKey = "lastEnvironmentName"
+    private static let folderKey = "lastEnvironmentFolder"
     private static let worktreeKey = "useWorktree"
 
     private let defaults: UserDefaults
@@ -13,6 +14,10 @@ struct Preferences {
     }
 
     func environmentIndex(in environments: [SnapEnvironment]) -> Int {
+        if let folder = defaults.string(forKey: Self.folderKey),
+           let index = environments.firstIndex(where: { $0.folder == folder }) {
+            return index
+        }
         guard let name = defaults.string(forKey: Self.environmentKey) else { return 0 }
         return environments.firstIndex { $0.name == name } ?? 0
     }
@@ -22,7 +27,10 @@ struct Preferences {
     }
 
     func remember(environment: SnapEnvironment?, useWorktree: Bool) {
-        if let environment { defaults.set(environment.name, forKey: Self.environmentKey) }
+        if let environment {
+            defaults.set(environment.name, forKey: Self.environmentKey)
+            defaults.set(environment.folder, forKey: Self.folderKey)
+        }
         defaults.set(useWorktree, forKey: Self.worktreeKey)
     }
 }

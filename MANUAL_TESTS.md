@@ -10,30 +10,39 @@ Start with some other app frontmost (Safari, say) and the Mac unlocked.
 Screen Recording and Accessibility should already be granted for ClaudeSnap.
 To try sending without starting a real Claude session, launch with
 `open --env CLAUDESNAP_DRY_RUN=1 build/ClaudeSnap.app`. Sends then only write
-`launch.command` and `prompt.txt` into the snap's folder (menu bar icon ›
+`prompt.txt` into the snap's folder (menu bar icon ›
 Show Snaps Folder).
 
 ## 1. Opening
 
-- [ ] **⌘⇧Space** shows the composer at the bottom center of the screen, with no animation or jump.
+- [ ] **⌘⇧Space** shows a thin, single-row glass bar at the bottom center of the screen, with no animation or jump.
+- [ ] There is no dark square outline around the rounded bar, and its colour does not drift while it is open (including during a drag).
+- [ ] The controls read as plain text, and the text field spans the full width with the controls on a line below it: "<environment> ⌘E | Worktree ⌘T" on the left, "Send ↩" on the right at the same size, in soft orange glass (not neon) with slightly rounded corners. It is always enabled; with nothing to send it beeps.
+- [ ] The caret is already in the text field.
 - [ ] The screen is **not** dimmed.
 - [ ] The menu bar still shows the other app's name.
 - [ ] Typing goes straight into the composer.
 
 ## 2. Mouse
 
-- [ ] A plain **click** on the other app works as usual (a button presses, a link opens), and nothing dims.
-- [ ] **Click and drag** dims the screen with an orange outline and a size label. When you let go, a thumbnail of that region appears in the composer.
+- [ ] A plain **click** outside the bar closes it (the draft is kept), and the click still works in the app you clicked (a button presses, a link opens). Nothing dims.
+- [ ] **Click and drag** dims the screen with an orange outline and a size label. When you let go, the selected region lifts off **immediately** (no pause), shrinks and flies into its thumbnail slot while the bar smoothly grows upward to make room.
+- [ ] The thumbnail lands exactly in its slot. To check numerically: `/usr/bin/log show --last 2m --predicate 'subsystem == "io.github.willemahmille.claudesnap"' --info | grep Flight`, where "landed at" should equal "slot".
+- [ ] While dragging, the whole screen (including around the bar's rounded corners) is dimmed except the selection.
+- [ ] Clicking in the empty space just above the bar still reaches the app below.
+- [ ] The bar grows **upward**: its bottom edge stays put, the text stays visible, and the caret stays in the text field.
 - [ ] The app under the drag does **not** react (no text selected, no window moved).
 - [ ] A second drag adds a second thumbnail, and **✕** removes one.
+- [ ] Clicking a thumbnail shows that screenshot large above the bar. Clicking the preview, or pressing **Esc**, closes just the preview, and typing still goes to the bar meanwhile.
 - [ ] Selecting text inside the composer with the mouse still works.
 
 ## 3. Keys
 
-- [ ] **⌘↩** inserts a new line, and **Return** does not.
-- [ ] **⌘T** turns the "Worktree" pill orange, and again turns it grey. The label never changes.
-- [ ] **⌘E** / **⌘⇧E** step through the environments. The worktree pill is greyed out on "Claude Desktop".
-- [ ] **⌘C / ⌘V / ⌘A / ⌘Z** work in the text.
+- [ ] **⌘↩** inserts a new line (the bar grows upward), and **Return** does not.
+- [ ] **⌘T** turns the "Worktree" text orange, and again turns it grey. The label never changes.
+- [ ] **⌘E** / **⌘⇧E** step through every folder in Claude Desktop's Folder menu, most recently used first, plus any from config.json.
+- [ ] **⌘C** with nothing selected clears all text and screenshots (environment and Worktree stay). With text selected, ⌘C copies instead.
+- [ ] **⌘V / ⌘A / ⌘Z** work in the text.
 
 ## 4. Draft
 
@@ -42,10 +51,18 @@ Show Snaps Folder).
 
 ## 5. Sending
 
-- [ ] With a Terminal environment, **Return** closes the composer. A Terminal window opens running `claude` in that folder, with the prompt and screenshot paths.
-- [ ] Focus stays on (or comes back to) the app you started in.
-- [ ] With **Worktree** on, the command includes `-w`, and Claude starts in a new worktree (the folder must be a git repo).
-- [ ] With "Claude Desktop", the Claude app opens a new Code draft with the prompt filled in.
+Have Claude Desktop running but work in another app (for example a browser).
+
+- [ ] **Return** closes the composer after about a second. Claude Desktop does **not** come to the front and the app you were in keeps focus the whole time (menu bar name never changes, no flicker).
+- [ ] In Claude Desktop's Code tab there is a new session in the environment's folder, with your prompt sent and the screenshot paths in it, and Claude has looked at the screenshots.
+- [ ] **⌘T** on: the session runs in a new worktree. Off: it runs in the folder itself.
+- [ ] **⌘E** to another folder: the session starts in that folder, including folders that are only in Claude Desktop's Folder menu (not the three on its new-session screen).
+- [ ] After using a new folder in Claude Desktop, reopening the composer lists it.
+- [ ] Every send adds a step-by-step entry to the send log (menu bar › Open Send Log).
+- [ ] Sending while you are in the middle of a Claude Desktop conversation leaves that conversation untouched.
+- [ ] With Claude Desktop quit, the bar says it isn't running and keeps the draft.
+- [ ] With a config.json folder Claude Desktop can't find, the bar says so, Claude Desktop's Folder menu is closed again, and the draft is kept.
+- [ ] An error can be selected with the mouse and copied with ⌘C, and the copy icon next to it copies the whole message.
 - [ ] After a send, **⌘⇧Space** opens an empty composer.
 
 ## 6. Permissions and signing

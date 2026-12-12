@@ -7,9 +7,11 @@ modelled on Claude's own quick-entry box.
 | --- | --- |
 | **⌘⇧Space** | Open the composer (bottom center); press again to close it |
 | **Click and drag** anywhere | Dims the screen and selects a region; it is attached as a screenshot |
-| **Click** | Goes through to the app below as usual |
+| **Click** elsewhere | Closes the bar (draft kept); the click still reaches that app |
+| **Click a thumbnail** | Shows the screenshot large; click it or press Esc to close |
 | **Return** | Send |
 | **⌘Return** (or ⇧Return) | New line |
+| **⌘C** | Clears the text and screenshots (copies instead when text is selected) |
 | **⌘T** | Toggle "start in a new git worktree" |
 | **⌘E** / **⌘⇧E** | Next / previous environment |
 | **Esc** | Close without sending |
@@ -19,46 +21,61 @@ with its ✕). The screen only dims during the drag, and the region is captured
 live when you let go. Your draft (text, screenshots, toggles) is kept when you
 close the composer and is cleared only after a send. ClaudeSnap never
 activates itself: the composer is a non-activating panel (like Spotlight), and
-if Terminal grabs focus when a snap is sent, focus goes back to the app you
-were in. `claudesnap://snap` also opens the composer, which is handy for
+sending starts the session in Claude Desktop's Code tab in the background
+(Claude Desktop is not brought forward), so focus stays on the app you were in. `claudesnap://snap` also opens the composer, which is handy for
 Raycast or Alfred.
 
 ### Permissions (granted once)
 
 - **Screen Recording**: to capture the selected region.
 - **Accessibility**: so a drag is swallowed (the app below never sees it)
-  while a plain click is replayed to it. Without it, drags still make
-  screenshots, but the app below sees the drag too.
+  while a plain click is replayed to it, and to drive Claude Desktop when
+  sending. Without it, drags still make screenshots but the app below sees
+  them too, and sending to Claude Desktop fails with a message.
 
 ## Environments
 
-An environment decides where a snap goes. They are listed in
+An environment is a folder to send to. ClaudeSnap finds them by itself: every
+time the composer opens it reads the folders your Claude Desktop Code sessions
+were started in (from `~/Library/Application Support/Claude/claude-code-sessions/`),
+most recently used first, the same list Claude Desktop shows in its Folder
+menu. Worktrees count as their repository, and folders that no longer exist
+are skipped. **⌘E** / **⌘⇧E** step through them; the last one you sent to is
+selected next time.
+
+Extra environments, and the other settings, live in
 `~/Library/Application Support/ClaudeSnap/config.json` (menu bar icon › Edit Config…,
-then Reload Config):
+then Reload Config). Environments listed there come first; set
+`detectClaudeDesktopFolders` to `false` to use only those.
 
 ```json
 {
   "hotkey": "cmd+shift+space",
   "claudeCommand": "claude",
   "shell": "/bin/zsh",
-  "terminalBundleID": "com.apple.Terminal",
   "worktreeByDefault": false,
+  "detectClaudeDesktopFolders": true,
   "environments": [
-    { "name": "ClaudeSnap", "kind": "terminal", "folder": "~/Documents/Developer/ClaudeSnap" },
-    { "name": "Claude Desktop", "kind": "desktop", "folder": "~" }
+    { "name": "Scratch", "kind": "desktop", "folder": "~/code/scratch" }
   ]
 }
 ```
 
-- **`terminal`** opens a new terminal window in `folder` and runs
-  `claude [-w] --add-dir <snap folder> -- "<prompt>"`. It goes through your
-  interactive login shell, so aliases and PATH from your rc files work. The
-  prompt lists the screenshot paths, and `--add-dir` lets Claude read them
-  without asking first. **⌘T** adds `-w` (Claude Code's `--worktree`), so
-  `folder` must be a git repository for that.
-- **`desktop`** opens `claude://code/new?q=…&folder=…` in the Claude desktop
-  app. That deep link only opens a prefilled **draft**: you still press send
-  there, and it has no worktree option.
+- **`desktop`** (the default) starts a new session in Claude Desktop's Code
+  tab and sends it. Claude Desktop must be running. ClaudeSnap drives it
+  through Accessibility without bringing it forward: it presses **New**,
+  picks `folder` (from the Recent folders list, else the Folder menu, else its
+  search field), sets **Worktree** to match
+  **⌘T**, fills in the prompt and presses **Send**, checking each step. It
+  only ever writes into the empty prompt of a brand-new session, never into
+  an existing conversation. `folder` must be one Claude Desktop can find in
+  its Folder menu (start one session there from Claude Desktop once). If a step fails, the reason is shown in the bar and your
+  draft stays. The prompt lists the screenshot paths, which Claude reads.
+- **`terminal`** starts a background Claude Code CLI session in `folder`
+  instead (`claude --bg [-w] -n "ClaudeSnap: <first line>" --add-dir <snap folder> -- "<prompt>"`),
+  through your interactive login shell. It uses the CLI's own login and
+  folder trust, and the session shows up in `claude agents`, not in Claude
+  Desktop.
 
 Each snap's screenshots, prompt and launch script are kept in
 `~/Library/Application Support/ClaudeSnap/Snaps/<timestamp>/`.

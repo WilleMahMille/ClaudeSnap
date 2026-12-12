@@ -19,6 +19,22 @@ public enum SelectionGeometry {
         selection.width >= minimumSide && selection.height >= minimumSide
     }
 
+    /// Pixel rect of `selection` inside a capture of a whole display. Both
+    /// rects are global Quartz points (origin top-left), so no flip is needed.
+    public static func pixelCrop(ofGlobal selection: CGRect, inDisplay display: CGRect, imagePixelSize: CGSize) -> CGRect {
+        guard display.width > 0, display.height > 0 else { return .zero }
+        let scaleX = imagePixelSize.width / display.width
+        let scaleY = imagePixelSize.height / display.height
+        let scaled = CGRect(
+            x: (selection.minX - display.minX) * scaleX,
+            y: (selection.minY - display.minY) * scaleY,
+            width: selection.width * scaleX,
+            height: selection.height * scaleY
+        ).integral
+        let clipped = scaled.intersection(CGRect(origin: .zero, size: imagePixelSize))
+        return clipped.isNull ? .zero : clipped
+    }
+
     public static func pixelCrop(for selection: CGRect, viewSize: CGSize, imagePixelSize: CGSize) -> CGRect {
         guard viewSize.width > 0, viewSize.height > 0 else { return .null }
         let scaleX = imagePixelSize.width / viewSize.width

@@ -2,19 +2,25 @@ import AppKit
 import ClaudeSnapCore
 
 /// Carries out a LaunchPlan. With CLAUDESNAP_DRY_RUN=1 in the environment it
-/// writes every file but opens nothing, for testing.
+/// writes the prompt file but starts nothing, for testing.
 @MainActor
 enum Launcher {
+    /// How long `claude --bg` may take to hand off (it can wait on e.g. a
+    /// password manager used by the user's shell setup).
+    private static let startTimeout: Duration = .seconds(45)
+    /// Lines of Claude's output shown in the bar when it fails.
+    private static let errorLines = 4
+
     enum LaunchError: Error, CustomStringConvertible {
-        case terminalNotFound(String)
         case openFailed(String)
+        case claudeFailed(status: Int32, output: String)
 
         var description: String {
             switch self {
-            case .terminalNotFound(let bundleID):
-                return "Terminal app \"\(bundleID)\" is not installed. Set terminalBundleID in the config."
             case .openFailed(let detail):
                 return "Could not start Claude: \(detail)"
+            case let .claudeFailed(status, output):
+                return output.isEmpty ? "Claude exited with status \(status)." : output
             }
         }
     }
@@ -27,17 +33,21 @@ enum Launcher {
     ///   opened. If launching brings another app forward, it is re-activated.
     static func execute(_ plan: LaunchPlan, folder: SnapFolder, keepFocusOn previous: NSRunningApplication?) async throws {
         switch plan {
-        case .terminal(let launch):
-            try await runInTerminal(launch, folder: folder)
+        case .background(let launch):
+            try await runInBackground(launch, folder: folder)
             await restoreFocus(to: previous)
-        case .desktopURL(let url):
-            // The draft must be visible to be sent, so the desktop app keeps focus.
-            try await openDesktop(url)
+        case .desktop(let launch):
+            guard !isDryRun else {
+                return Log.launch.info("Dry run: would send to Claude Desktop in \(launch.folder, privacy: .public)")
+            }
+            // No focus restore here: nothing is activated, and re-activating would
+            // fight the user if they switch to Claude Desktop on purpose.
+            try await DesktopSender.send(launch, home: FileManager.default.homeDirectoryForCurrentUser.path)
         }
     }
 
-    /// Terminal can still bring itself forward when it runs a script, even
-    /// when opened without activation. Watch briefly and hand focus back.
+    /// `claude --bg` opens no window, but something in the user's shell setup
+    /// might (e.g. a password manager prompt). Watch briefly and hand focus back.
     private static func restoreFocus(to previous: NSRunningApplication?) async {
         guard let previous, !previous.isTerminated, !isDryRun else { return }
         for _ in 0..<15 {
@@ -50,40 +60,20 @@ enum Launcher {
         }
     }
 
-    private static func runInTerminal(_ launch: TerminalLaunch, folder: SnapFolder) async throws {
+    private static func runInBackground(_ launch: BackgroundLaunch, folder: SnapFolder) async throws {
         try Data(launch.prompt.utf8).write(to: folder.promptFile, options: .atomic)
-        try Data(launch.script.utf8).write(to: folder.launchScript, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.launchScript.path)
-
         guard !isDryRun else {
-            Log.launch.info("Dry run: wrote \(folder.launchScript.path, privacy: .public)")
+            Log.launch.info("Dry run: would run \(launch.commandLine, privacy: .public)")
             return
         }
-        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: launch.terminalBundleID) else {
-            throw LaunchError.terminalNotFound(launch.terminalBundleID)
-        }
-        do {
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.activates = false
-            _ = try await NSWorkspace.shared.open(
-                [folder.launchScript],
-                withApplicationAt: terminal,
-                configuration: configuration
+        let result = try await BackgroundRunner.run(
+            shell: launch.shell, commandLine: launch.shellScript, in: launch.folder, timeout: startTimeout
+        )
+        Log.launch.info("claude --bg exited \(result.status): \(result.output, privacy: .public)")
+        guard result.status == 0 else {
+            throw LaunchError.claudeFailed(
+                status: result.status, output: LaunchOutput.relevant(result.output, maxLines: errorLines)
             )
-        } catch {
-            throw LaunchError.openFailed(error.localizedDescription)
-        }
-    }
-
-    private static func openDesktop(_ url: URL) async throws {
-        guard !isDryRun else {
-            Log.launch.info("Dry run: would open \(url.absoluteString, privacy: .private)")
-            return
-        }
-        do {
-            _ = try await NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration())
-        } catch {
-            throw LaunchError.openFailed(error.localizedDescription)
         }
     }
 }

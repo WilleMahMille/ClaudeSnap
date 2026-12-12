@@ -26,6 +26,12 @@ struct KeyActionTests {
         #expect(KeyAction.resolve(.character("E"), modifiers: [.command, .shift]) == .previousEnvironment)
     }
 
+    @Test("Cmd+C clears the context")
+    func cmdCClears() {
+        #expect(KeyAction.resolve(.character("c"), modifiers: .command) == .clearContext)
+        #expect(KeyAction.resolve(.character("c"), modifiers: [.command, .shift]) == .passThrough)
+    }
+
     @Test("Escape cancels")
     func escapeCancels() {
         #expect(KeyAction.resolve(.escape, modifiers: []) == .cancel)

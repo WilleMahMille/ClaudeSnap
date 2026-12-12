@@ -72,6 +72,7 @@ final class MouseInterceptor {
         switch step.effect {
         case .replayClick?:
             replayClick(endingWith: event)
+            onEffect(.replayClick)
         case let effect?:
             onEffect(effect)
         case nil:

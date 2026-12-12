@@ -50,4 +50,26 @@ struct SelectionGeometryTests {
         )
         #expect(crop.isEmpty)
     }
+
+    @Test("Crops a global selection out of a whole-display capture")
+    func displayCrop() {
+        // Display at x 1000 (second screen), 1000x800 points, captured at 2x.
+        let display = CGRect(x: 1000, y: 0, width: 1000, height: 800)
+        let crop = SelectionGeometry.pixelCrop(
+            ofGlobal: CGRect(x: 1100, y: 50, width: 200, height: 100),
+            inDisplay: display,
+            imagePixelSize: CGSize(width: 2000, height: 1600)
+        )
+        #expect(crop == CGRect(x: 200, y: 100, width: 400, height: 200))
+    }
+
+    @Test("A selection reaching past the display is clipped to it")
+    func displayCropClipped() {
+        let crop = SelectionGeometry.pixelCrop(
+            ofGlobal: CGRect(x: -50, y: 700, width: 100, height: 200),
+            inDisplay: CGRect(x: 0, y: 0, width: 1000, height: 800),
+            imagePixelSize: CGSize(width: 1000, height: 800)
+        )
+        #expect(crop == CGRect(x: 0, y: 700, width: 50, height: 100))
+    }
 }
