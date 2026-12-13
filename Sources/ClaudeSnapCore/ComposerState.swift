@@ -5,6 +5,8 @@ public struct ComposerState: Sendable, Equatable {
     public let text: String
     public let attachments: [URL]
     public let useWorktree: Bool
+    /// Ask Claude to open a pull request when done. Independent of worktree.
+    public let createPR: Bool
     public let environmentIndex: Int
     public let environmentCount: Int
 
@@ -12,6 +14,7 @@ public struct ComposerState: Sendable, Equatable {
         environmentCount: Int,
         environmentIndex: Int = 0,
         useWorktree: Bool = false,
+        createPR: Bool = false,
         text: String = "",
         attachments: [URL] = []
     ) {
@@ -19,6 +22,7 @@ public struct ComposerState: Sendable, Equatable {
         self.environmentCount = count
         self.environmentIndex = (0..<count).contains(environmentIndex) ? environmentIndex : 0
         self.useWorktree = useWorktree
+        self.createPR = createPR
         self.text = text
         self.attachments = attachments
     }
@@ -42,6 +46,19 @@ public struct ComposerState: Sendable, Equatable {
         return copy(attachments: attachments.enumerated().filter { $0.offset != index }.map(\.element))
     }
 
+    public func removingAttachment(_ url: URL) -> ComposerState {
+        guard attachments.contains(url) else { return self }
+        return copy(attachments: attachments.filter { $0 != url })
+    }
+
+    /// The screenshot `step` places away from `url`, wrapping around the
+    /// ends. Nil when `url` is not attached.
+    public func attachment(after url: URL, step: Int) -> URL? {
+        guard let index = attachments.firstIndex(of: url) else { return nil }
+        let count = attachments.count
+        return attachments[((index + step) % count + count) % count]
+    }
+
     /// Empty text and no screenshots; environment and worktree stay.
     public func clearingContext() -> ComposerState {
         copy(text: "", attachments: [])
@@ -49,6 +66,10 @@ public struct ComposerState: Sendable, Equatable {
 
     public func togglingWorktree() -> ComposerState {
         copy(useWorktree: !useWorktree)
+    }
+
+    public func togglingCreatePR() -> ComposerState {
+        copy(createPR: !createPR)
     }
 
     public func selectingEnvironment(at index: Int) -> ComposerState {
@@ -73,6 +94,7 @@ public struct ComposerState: Sendable, Equatable {
     private func copy(
         environmentIndex: Int? = nil,
         useWorktree: Bool? = nil,
+        createPR: Bool? = nil,
         text: String? = nil,
         attachments: [URL]? = nil
     ) -> ComposerState {
@@ -80,6 +102,7 @@ public struct ComposerState: Sendable, Equatable {
             environmentCount: environmentCount,
             environmentIndex: environmentIndex ?? self.environmentIndex,
             useWorktree: useWorktree ?? self.useWorktree,
+            createPR: createPR ?? self.createPR,
             text: text ?? self.text,
             attachments: attachments ?? self.attachments
         )

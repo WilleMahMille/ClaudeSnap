@@ -15,6 +15,7 @@ final class FlyingSnapPanel: NSPanel {
     private let imageLayerView = NSView()
     private var timer: Timer?
     private(set) var isFlying = false
+    private var stats = FlightStats(created: 0, aimKnownAtStart: false)
 
     /// - Parameter frame: the selected region, in Cocoa screen coordinates.
     init(image: CGImage, frame: NSRect) {
@@ -54,20 +55,25 @@ final class FlyingSnapPanel: NSPanel {
         // The slot is usually known within a frame; the clock starts then,
         // so the flight never jumps.
         var began: CFTimeInterval? = aim == nil ? nil : CACurrentMediaTime()
+        stats = FlightStats(created: CACurrentMediaTime(), aimKnownAtStart: aim != nil)
 
         let timer = Timer(timeInterval: Self.tick, repeats: true) { [weak self] timer in
             let finished: Bool = MainActor.assumeIsolated {
                 guard let self else { return true }
+                let tickStart = CACurrentMediaTime()
                 aim = target() ?? aim
                 guard let aim else { return false }
                 let now = CACurrentMediaTime()
+                self.stats.tick(at: now)
                 let startedAt = began ?? now
                 began = startedAt
                 let progress = min(1, (now - startedAt) / Self.duration)
                 let eased = Self.ease(progress)
                 self.setFrame(Self.interpolate(start, aim, eased), display: true)
                 self.imageLayerView.layer?.cornerRadius = Self.endCornerRadius * eased
+                self.stats.work(CACurrentMediaTime() - tickStart)
                 guard progress >= 1 else { return false }
+                Log.timing.info("flight \(self.stats.summary(began: startedAt), privacy: .public)")
                 self.timer = nil
                 completion()
                 return true
@@ -96,5 +102,46 @@ final class FlyingSnapPanel: NSPanel {
             width: a.width + (b.width - a.width) * t,
             height: a.height + (b.height - a.height) * t
         )
+    }
+}
+
+/// How smoothly a flight ran: tick count, the longest gap between ticks
+/// (a gap well over the 8 ms tick is a dropped frame), and the longest time
+/// one tick spent moving the window.
+struct FlightStats: Sendable {
+    let created: CFTimeInterval
+    let aimKnownAtStart: Bool
+    private var ticks = 0
+    private var last: CFTimeInterval?
+    private var maxGap: CFTimeInterval = 0
+    private var gapsOver20ms = 0
+    private var maxWork: CFTimeInterval = 0
+    private var totalWork: CFTimeInterval = 0
+
+    init(created: CFTimeInterval, aimKnownAtStart: Bool) {
+        self.created = created
+        self.aimKnownAtStart = aimKnownAtStart
+    }
+
+    mutating func tick(at now: CFTimeInterval) {
+        if let last {
+            let gap = now - last
+            maxGap = max(maxGap, gap)
+            if gap > 0.02 { gapsOver20ms += 1 }
+        }
+        last = now
+        ticks += 1
+    }
+
+    mutating func work(_ seconds: CFTimeInterval) {
+        maxWork = max(maxWork, seconds)
+        totalWork += seconds
+    }
+
+    func summary(began: CFTimeInterval) -> String {
+        func ms(_ s: CFTimeInterval) -> String { String(format: "%.1f", s * 1000) }
+        let avg = ticks > 0 ? totalWork / Double(ticks) : 0
+        return "ticks=\(ticks) aimAtStart=\(aimKnownAtStart) waitForSlot=\(ms(began - created))ms "
+            + "maxGap=\(ms(maxGap))ms gaps>20ms=\(gapsOver20ms) maxTickWork=\(ms(maxWork))ms avgTickWork=\(ms(avg))ms"
     }
 }

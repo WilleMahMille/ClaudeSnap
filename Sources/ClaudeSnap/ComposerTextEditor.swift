@@ -4,9 +4,20 @@ import ClaudeSnapCore
 import SwiftUI
 
 /// NSTextView that routes Return, Cmd+Return, Cmd+T, Cmd+E and Escape through
-/// KeyAction instead of the default text handling.
+/// KeyAction instead of the default text handling. Arrows, Space and
+/// Backspace go to the thumbnails first (see ThumbnailNavigator).
 final class ComposerTextView: NSTextView {
     var onKeyAction: (KeyAction) -> Bool = { _ in false }
+    /// Keys for the folder drop-down while it is open; see ComposerModel.
+    var onMenuKey: (KeyInput, KeyModifiers) -> Bool = { _, _ in false }
+    /// A thumbnail key (nil for any other key or a click in the text), and
+    /// whether the caret is on the first line. Returns whether it was used.
+    var onThumbnailKey: (ThumbnailKey?, Bool) -> Bool = { _, _ in false }
+
+    override func mouseDown(with event: NSEvent) {
+        _ = onThumbnailKey(nil, false)
+        super.mouseDown(with: event)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -43,7 +54,12 @@ final class ComposerTextView: NSTextView {
     private func handle(_ event: NSEvent) -> Bool {
         // Let input methods (e.g. Japanese) confirm their text with Return.
         guard !hasMarkedText(), let input = Self.keyInput(for: event) else { return false }
-        let action = KeyAction.resolve(input, modifiers: Self.modifiers(of: event))
+        let modifiers = Self.modifiers(of: event)
+        if onMenuKey(input, modifiers) { return true }
+        if onThumbnailKey(ThumbnailKey.resolve(input, modifiers: modifiers), isCaretOnFirstLine) {
+            return true
+        }
+        let action = KeyAction.resolve(input, modifiers: modifiers)
         // With text selected, ⌘C keeps meaning copy.
         if action == .clearContext, selectedRange().length > 0 { return false }
         if action == .insertNewline {
@@ -53,12 +69,35 @@ final class ComposerTextView: NSTextView {
         return onKeyAction(action)
     }
 
+    /// True when the caret sits on the first visual line (wrapping counts).
+    private var isCaretOnFirstLine: Bool {
+        let location = selectedRange().location
+        guard location > 0, let layout = layoutManager else { return true }
+        let text = string as NSString
+        // At the very end after a newline, the caret is on a new, later line.
+        if location >= text.length, text.character(at: text.length - 1) == 10 { return false }
+        let glyph = layout.glyphIndexForCharacter(at: min(location, text.length - 1))
+        let firstLine = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        let caretLine = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        return caretLine.minY <= firstLine.minY
+    }
+
     static func keyInput(for event: NSEvent) -> KeyInput? {
         switch Int(event.keyCode) {
         case kVK_Return, kVK_ANSI_KeypadEnter:
             return .returnKey
         case kVK_Escape:
             return .escape
+        case kVK_LeftArrow:
+            return .leftArrow
+        case kVK_RightArrow:
+            return .rightArrow
+        case kVK_UpArrow:
+            return .upArrow
+        case kVK_DownArrow:
+            return .downArrow
+        case kVK_Delete:
+            return .backspace
         default:
             guard let characters = event.charactersIgnoringModifiers, !characters.isEmpty else { return nil }
             return .character(characters)
@@ -82,6 +121,8 @@ struct ComposerTextEditor: NSViewRepresentable {
     @Binding var contentHeight: CGFloat
     let onTextChange: (String) -> Void
     let onKeyAction: (KeyAction) -> Bool
+    var onThumbnailKey: (ThumbnailKey?, Bool) -> Bool = { _, _ in false }
+    var onMenuKey: (KeyInput, KeyModifiers) -> Bool = { _, _ in false }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -116,6 +157,8 @@ struct ComposerTextEditor: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.delegate = context.coordinator
         textView.onKeyAction = onKeyAction
+        textView.onThumbnailKey = onThumbnailKey
+        textView.onMenuKey = onMenuKey
         textView.string = text
         scrollView.documentView = textView
         return scrollView
@@ -125,6 +168,8 @@ struct ComposerTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? ComposerTextView else { return }
         textView.onKeyAction = onKeyAction
+        textView.onThumbnailKey = onThumbnailKey
+        textView.onMenuKey = onMenuKey
         if textView.string != text { textView.string = text }
         context.coordinator.measure(textView)
     }
