@@ -185,6 +185,14 @@ final class SnapSession {
         if let removed = step.remove { model.removeAttachment(removed) }
     }
 
+    /// For the self-test's recorder.
+    var composerWindowNumber: Int? { panel?.windowNumber }
+
+    /// For the self-test: the same state change as clicking a chip.
+    func simulateToggle(worktree: Bool) {
+        model.update { worktree ? $0.togglingWorktree() : $0.togglingCreatePR() }
+    }
+
     /// For the capture self-test: the same path a real drag takes.
     func simulate(_ effect: DragTracker.Effect) {
         handle(effect)

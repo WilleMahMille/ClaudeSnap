@@ -18,6 +18,13 @@ enum CaptureSelfTest {
         func value(_ name: String, _ fallback: Int) -> Int {
             query.first { $0.name == name }?.value.flatMap(Int.init) ?? fallback
         }
+        if url.path == "/chips" {
+            runChips(
+                on: session, toggles: min(20, max(1, value("toggles", 7))), gapMs: min(500, max(16, value("ms", 70))),
+                createPRFirst: value("prfirst", 0) == 1
+            )
+            return
+        }
         let drags = min(20, max(1, value("drags", 1)))
         let dragMs = min(3000, max(16, value("ms", 300)))
         Task {
@@ -27,6 +34,46 @@ enum CaptureSelfTest {
                 try? await Task.sleep(for: pause)
             }
         }
+    }
+
+    /// Spams Worktree and turns Create PR on once (before or after), like
+    /// clicking the chips, while recording the controls row frame by frame
+    /// into ~/Library/Caches/ClaudeSnapSelfTest/chips.
+    private static func runChips(on session: SnapSession, toggles: Int, gapMs: Int, createPRFirst: Bool) {
+        Task {
+            try? await Task.sleep(for: pause)
+            let folder = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Caches/ClaudeSnapSelfTest/chips")
+            try? FileManager.default.removeItem(at: folder)
+            let recorder = WindowRecorder(folder: folder)
+            if let number = session.composerWindowNumber {
+                do {
+                    try await recorder.start(
+                        windowNumber: number,
+                        region: CGRect(x: 90, y: ComposerPanel.height - 52, width: 340, height: 48),
+                        scale: NSScreen.main?.backingScaleFactor ?? 2
+                    )
+                } catch {
+                    Log.timing.error("chips: recorder failed: \(String(describing: error), privacy: .public)")
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            if createPRFirst { toggleCreatePR(on: session) }
+            for _ in 0..<toggles {
+                Log.timing.info("chips: toggle Worktree")
+                session.simulateToggle(worktree: true)
+                try? await Task.sleep(for: .milliseconds(gapMs))
+            }
+            if !createPRFirst { toggleCreatePR(on: session) }
+            try? await Task.sleep(for: .milliseconds(800))
+            await recorder.stop()
+            Log.timing.info("chips: recording done")
+        }
+    }
+
+    private static func toggleCreatePR(on session: SnapSession) {
+        Log.timing.info("chips: toggle Create PR")
+        session.simulateToggle(worktree: false)
     }
 
     /// Quartz global coordinates on the main display.

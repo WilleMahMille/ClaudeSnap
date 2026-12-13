@@ -71,7 +71,11 @@ struct OptionChips: View {
     private var merged: Bool { worktreeOn && createPROn }
 
     var body: some View {
-        HStack(spacing: merged ? 0 : Self.gap) {
+        // The layout never changes: merging slides Create PR over the gap
+        // with an offset, which moves its text and capsule as one piece.
+        // Changing the spacing instead let the text snap ahead of the
+        // capsule when the chips were toggled quickly.
+        HStack(spacing: Self.gap) {
             OptionChip(
                 label: "Worktree", keys: "⌘T", isOn: worktreeOn,
                 corners: (leading: Self.radius, trailing: merged ? 0 : Self.radius),
@@ -87,10 +91,12 @@ struct OptionChips: View {
                 help: "Ask Claude to open a pull request when it's done",
                 action: onToggleCreatePR
             )
+            .offset(x: merged ? -Self.gap : 0)
         }
         .fixedSize()
-        .animation(BarMotion.spring, value: worktreeOn)
-        .animation(BarMotion.spring, value: createPROn)
+        // One animation keyed on both switches; two stacked modifiers let
+        // a split snap instead of animating.
+        .animation(BarMotion.spring, value: [worktreeOn, createPROn])
     }
 }
 
@@ -135,11 +141,14 @@ private struct OptionChip: View {
             .overlay(alignment: .leading) {
                 Rectangle().fill(Color.white.opacity(showsSeam ? 0.3 : 0)).frame(width: 0.5)
             }
+            // One layer for text and capsule, so they always move together:
+            // otherwise splitting the chips moved the text in one jump while
+            // the capsule slid after it.
+            .drawingGroup()
             .contentShape(shape)
-            .animation(.easeOut(duration: 0.15), value: hovering)
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onHover { over in withAnimation(.easeOut(duration: 0.15)) { hovering = over } }
         .help("\(help) (\(keys))")
         .accessibilityLabel(label)
         .accessibilityValue(isOn ? "On" : "Off")
