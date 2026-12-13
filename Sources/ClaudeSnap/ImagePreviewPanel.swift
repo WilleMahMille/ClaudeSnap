@@ -1,9 +1,17 @@
 import AppKit
+import QuartzCore
 
 /// Shows an attached screenshot at full size (scaled down to fit) above the
 /// composer. Clicking it, or Esc in the composer, closes it. It never takes
 /// keyboard focus, so typing keeps going to the composer.
+///
+/// Like Quick Look, it zooms out of its thumbnail when it opens and shrinks
+/// back into it when it closes.
 final class ImagePreviewPanel: NSPanel {
+    private static let openDuration: TimeInterval = 0.22
+    private static let closeDuration: TimeInterval = 0.18
+    /// Fast start, gentle settle.
+    private static let easing = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
     private static let screenFraction: CGFloat = 0.8
     private static let gapAboveComposer: CGFloat = 16
     private static let cornerRadius: CGFloat = 12
@@ -45,6 +53,7 @@ final class ImagePreviewPanel: NSPanel {
         let imageView = NSImageView(frame: NSRect(origin: .zero, size: size))
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.autoresizingMask = [.width, .height]
         imageView.wantsLayer = true
         imageView.layer?.cornerRadius = Self.cornerRadius
         imageView.layer?.masksToBounds = true
@@ -59,6 +68,36 @@ final class ImagePreviewPanel: NSPanel {
 
     override func mouseDown(with event: NSEvent) {
         onClose()
+    }
+
+    /// Shows it, zooming out of `thumbnail` (screen coordinates) if given.
+    func present(from thumbnail: NSRect?) {
+        guard let thumbnail else {
+            orderFrontRegardless()
+            return
+        }
+        let target = frame
+        setFrame(thumbnail, display: false)
+        alphaValue = 0.4
+        orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.openDuration
+            context.timingFunction = Self.easing
+            animator().setFrame(target, display: true)
+            animator().alphaValue = 1
+        }
+    }
+
+    /// Hides it, shrinking into `thumbnail` if given, else fading out.
+    func dismiss(to thumbnail: NSRect?) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.closeDuration
+            context.timingFunction = Self.easing
+            if let thumbnail { animator().setFrame(thumbnail, display: true) }
+            animator().alphaValue = thumbnail == nil ? 0 : 0.6
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated { self?.orderOut(nil) }
+        }
     }
 
     /// Native size, shrunk proportionally if it does not fit. Never enlarged.

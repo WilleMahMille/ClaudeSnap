@@ -35,7 +35,7 @@ public struct DragTracker: Equatable, Sendable {
     }
 
     /// Movement, in points, after which a press counts as a drag.
-    public static let dragThreshold: CGFloat = 4
+    public static let dragThreshold: CGFloat = 2
 
     public let phase: Phase
 

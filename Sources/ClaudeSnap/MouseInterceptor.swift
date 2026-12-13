@@ -22,6 +22,8 @@ final class MouseInterceptor {
     static let replayMarker: Int64 = 0x434C_534E
 
     var isOnComposer: (CGPoint) -> Bool = { _ in false }
+    /// False holds a plain click back instead of passing it to the app below.
+    var shouldReplayClick: () -> Bool = { true }
     var onEffect: (DragTracker.Effect) -> Void = { _ in }
 
     private(set) var mode: Mode = .off
@@ -71,7 +73,11 @@ final class MouseInterceptor {
         if type == .leftMouseDown, step.consumeEvent { heldMouseDown = event.copy() }
         switch step.effect {
         case .replayClick?:
-            replayClick(endingWith: event)
+            if shouldReplayClick() {
+                replayClick(endingWith: event)
+            } else {
+                heldMouseDown = nil
+            }
             onEffect(.replayClick)
         case let effect?:
             onEffect(effect)

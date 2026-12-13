@@ -1,4 +1,6 @@
 import AppKit
+import QuartzCore
+import ClaudeSnapCore
 import SwiftUI
 
 /// Borderless, non-activating floating panel hosting the composer bar. Like
@@ -39,6 +41,7 @@ final class ComposerPanel: NSPanel {
 
         let root = ComposerView(model: model)
             .frame(width: ComposerView.width, height: Self.height, alignment: .bottom)
+            .overlay { FolderDropdownLayer(model: model) }
             .coordinateSpace(name: ComposerView.rootSpace)
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
@@ -63,6 +66,17 @@ final class ComposerPanel: NSPanel {
     /// The glass bar itself, in Cocoa screen coordinates.
     var barFrame: NSRect { screenRect(fromRoot: model.barFrame) }
 
+    /// The open folder drop-down, in Cocoa screen coordinates.
+    var folderMenuFrame: NSRect? {
+        model.folderMenu == nil ? nil : screenRect(fromRoot: model.folderMenuFrame)
+    }
+
+    /// Lays the bar out now rather than at the next display refresh, so a
+    /// just-added thumbnail reports its slot at once.
+    func layoutNow() {
+        contentView?.layoutSubtreeIfNeeded()
+    }
+
     /// Where the thumbnail of `url` sits, in Cocoa screen coordinates.
     func thumbnailFrame(for url: URL) -> NSRect? {
         model.thumbnailFrames[url].map(screenRect(fromRoot:))
@@ -73,19 +87,51 @@ final class ComposerPanel: NSPanel {
         NSRect(x: frame.minX + rect.minX, y: frame.maxY - rect.maxY, width: rect.width, height: rect.height)
     }
 
-    /// Moves (without showing) to the bottom center of the screen under the mouse.
-    func place() {
+    /// Where the panel goes: bottom center of the screen under the mouse.
+    static func targetFrame() -> NSRect {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-        if let visible = screen?.visibleFrame {
-            setFrameOrigin(NSPoint(x: (visible.midX - frame.width / 2).rounded(), y: visible.minY + Self.bottomMargin))
-        }
+        let size = NSSize(width: ComposerView.width, height: height)
+        guard let visible = screen?.visibleFrame else { return NSRect(origin: .zero, size: size) }
+        let origin = NSPoint(x: (visible.midX - size.width / 2).rounded(), y: visible.minY + bottomMargin)
+        return NSRect(origin: origin, size: size)
     }
 
-    /// Shows it with the text field focused.
-    func show() {
+    /// Builds and draws one invisible panel, so SwiftUI and the glass are
+    /// warmed up and the first real open is as fast as the later ones.
+    static func prewarm() {
+        let model = ComposerModel(environments: [], state: ComposerState(environmentCount: 0), hotkeyLabel: "")
+        let panel = ComposerPanel(model: model)
+        panel.alphaValue = 0
+        panel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        panel.orderFrontRegardless()
+        panel.displayIfNeeded()
+        DispatchQueue.main.async { panel.orderOut(nil) }
+    }
+
+    private static let openDuration: TimeInterval = 0.1
+    private static let openRise: CGFloat = 10
+
+    /// Shows it with the text field focused. Animated, it fades in while
+    /// rising a few points into place: quick enough not to slow anything
+    /// down, just so the bar does not pop out of nowhere.
+    func show(animated: Bool) {
+        guard animated else {
+            makeKeyAndOrderFront(nil)
+            focusEditor()
+            return
+        }
+        let target = frame.origin
+        alphaValue = 0
+        setFrameOrigin(NSPoint(x: target.x, y: target.y - Self.openRise))
         makeKeyAndOrderFront(nil)
         focusEditor()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.openDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 1
+            animator().setFrameOrigin(target)
+        }
     }
 
     /// Puts the caret in the text field. Done again on the next run loop turn

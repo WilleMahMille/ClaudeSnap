@@ -12,6 +12,11 @@ public struct KeyModifiers: OptionSet, Sendable, Hashable {
 public enum KeyInput: Sendable, Equatable {
     case returnKey
     case escape
+    case leftArrow
+    case rightArrow
+    case upArrow
+    case downArrow
+    case backspace
     case character(String)
 }
 
@@ -21,6 +26,7 @@ public enum KeyAction: Sendable, Equatable {
     case send
     case insertNewline
     case toggleWorktree
+    case toggleCreatePR
     case nextEnvironment
     case previousEnvironment
     /// Drop the text and screenshots (the text view copies instead when
@@ -37,6 +43,8 @@ public enum KeyAction: Sendable, Equatable {
             return modifiers.isEmpty ? .send : .insertNewline
         case .character(let raw):
             return resolveShortcut(raw.lowercased(), modifiers: modifiers)
+        case .leftArrow, .rightArrow, .upArrow, .downArrow, .backspace:
+            return .passThrough
         }
     }
 
@@ -44,6 +52,8 @@ public enum KeyAction: Sendable, Equatable {
         switch (key, modifiers) {
         case ("t", [.command]):
             return .toggleWorktree
+        case ("p", [.command]):
+            return .toggleCreatePR
         case ("e", [.command]):
             return .nextEnvironment
         case ("e", [.command, .shift]):

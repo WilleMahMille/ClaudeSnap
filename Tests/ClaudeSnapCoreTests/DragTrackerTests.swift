@@ -26,15 +26,24 @@ struct DragTrackerTests {
         #expect(steps[1].next == DragTracker())
     }
 
-    @Test("Jitter under the threshold is still a click")
+    @Test("Jitter under 2 points is still a click")
     func jitterIsClick() {
         let steps = run([
             .down(origin, onComposer: false),
-            .dragged(CGPoint(x: 102, y: 101)),
-            .up(CGPoint(x: 102, y: 101)),
+            .dragged(CGPoint(x: 101, y: 101)),
+            .up(CGPoint(x: 101, y: 101)),
         ])
         #expect(steps[1].effect == nil)
         #expect(steps[2].effect == .replayClick)
+    }
+
+    @Test("Moving 2 points starts a selection")
+    func twoPointsStartsSelection() {
+        let steps = run([
+            .down(origin, onComposer: false),
+            .dragged(CGPoint(x: 102, y: 100)),
+        ])
+        #expect(steps[1].effect == .selectionChanged(anchor: origin, rect: CGRect(x: 100, y: 100, width: 2, height: 0)))
     }
 
     @Test("A drag becomes a selection and ends in a screenshot")

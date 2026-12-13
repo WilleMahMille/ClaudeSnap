@@ -6,20 +6,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var config = SnapConfig.defaults
     private let hotKeys = HotKeyCenter()
     private let preferences = Preferences()
+    private let catalog = EnvironmentCatalog()
+    private lazy var settingsModel = SettingsModel(preferences: preferences)
+    private lazy var settingsWindow = SettingsWindowController(model: settingsModel)
     private var statusItem: NSStatusItem?
     private var session: SnapSession?
     /// Kept when the composer is closed without sending; cleared after a send.
     private var draft: SnapDraft?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = MainMenu.make()
+        NSApp.mainMenu = MainMenu.make(settingsTarget: self)
+        catalog.onChange = { [weak self] in
+            guard let self else { return }
+            settingsModel.reload(environments: catalog.allEnvironments)
+        }
         installStatusItem()
         reloadConfig(reportProblems: true)
+        // Warm up what opening the composer needs, so the first open is instant.
+        ScreenCapturer.prefetch()
+        ComposerPanel.prewarm()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                ScreenCapturer.invalidate()
+                ScreenCapturer.prefetch()
+            }
+        }
     }
 
     /// claudesnap://snap opens the composer (handy for launchers like Raycast).
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard urls.contains(where: { $0.scheme == "claudesnap" }) else { return }
+        guard let url = urls.first(where: { $0.scheme == "claudesnap" }) else { return }
+        if url.host == "selftest", CaptureSelfTest.isEnabled {
+            if session == nil { startSnap() }
+            if let session { CaptureSelfTest.run(on: session, url: url) }
+            return
+        }
         startSnap()
     }
 
@@ -29,14 +52,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             session.cancel()
             return
         }
-        // Re-read Claude Desktop's folders on every open, so new ones show up.
-        let effective = DesktopFolderScanner.effectiveConfig(config)
+        OpenTiming.begin()
+        let effective = catalog.config(disabledFolders: preferences.disabledFolders)
+        // Re-read Claude Desktop's folders in the background, for next time.
+        catalog.refresh()
+        OpenTiming.mark("environments ready")
         let newSession = SnapSession(config: effective, preferences: preferences, draft: draft) { [weak self] remaining in
             self?.draft = remaining
             self?.session = nil
         }
         session = newSession
         newSession.open()
+    }
+
+    @objc func openSettings() {
+        catalog.refresh()
+        settingsModel.reload(environments: catalog.allEnvironments)
+        settingsWindow.show()
     }
 
     @objc private func reloadConfigFromMenu() {
@@ -46,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func reloadConfig(reportProblems: Bool) {
         let result = ConfigStore.load()
         config = result.config
+        catalog.reset(to: config)
         if let problem = result.problem, reportProblems {
             showAlert(title: "ClaudeSnap config problem", message: problem)
         }
@@ -79,6 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(item("New Snap (\(config.hotkey))", #selector(startSnap)))
         menu.addItem(.separator())
+        let settings = item("Settings…", #selector(openSettings))
+        settings.keyEquivalent = ","
+        menu.addItem(settings)
         menu.addItem(item("Edit Config…", #selector(openConfig)))
         menu.addItem(item("Reload Config", #selector(reloadConfigFromMenu)))
         menu.addItem(item("Show Snaps Folder", #selector(openSnapsFolder)))
@@ -130,12 +166,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 /// A hidden main menu so standard editing shortcuts (copy, paste, undo…)
 /// work in the composer even though the app has no Dock icon.
+@MainActor
 enum MainMenu {
-    static func make() -> NSMenu {
+    /// The app menu is what shows at the top left while Settings is open.
+    static func make(settingsTarget: AppDelegate) -> NSMenu {
         let main = NSMenu()
         let appItem = NSMenuItem()
-        appItem.submenu = NSMenu()
-        appItem.submenu?.addItem(NSMenuItem(title: "Quit ClaudeSnap", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        let appMenu = NSMenu(title: "ClaudeSnap")
+        let settings = NSMenuItem(title: "Settings…", action: #selector(AppDelegate.openSettings), keyEquivalent: ",")
+        settings.target = settingsTarget
+        appMenu.addItem(settings)
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "Hide ClaudeSnap", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "Quit ClaudeSnap", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appItem.submenu = appMenu
         main.addItem(appItem)
 
         let editItem = NSMenuItem()
@@ -151,6 +196,14 @@ enum MainMenu {
         edit.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
         editItem.submenu = edit
         main.addItem(editItem)
+
+        let windowItem = NSMenuItem()
+        let window = NSMenu(title: "Window")
+        window.addItem(NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        window.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        windowItem.submenu = window
+        main.addItem(windowItem)
+        NSApp.windowsMenu = window
         return main
     }
 }

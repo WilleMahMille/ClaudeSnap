@@ -5,12 +5,16 @@ public struct SnapRequest: Sendable, Equatable {
     public let text: String
     public let attachments: [URL]
     public let useWorktree: Bool
+    public let createPR: Bool
     public let environment: SnapEnvironment
 
-    public init(text: String, attachments: [URL], useWorktree: Bool, environment: SnapEnvironment) {
+    public init(
+        text: String, attachments: [URL], useWorktree: Bool, createPR: Bool = false, environment: SnapEnvironment
+    ) {
         self.text = text
         self.attachments = attachments
         self.useWorktree = useWorktree
+        self.createPR = createPR
         self.environment = environment
     }
 }
@@ -78,13 +82,15 @@ public enum DesktopFolder {
 
 public enum PromptComposer {
     public static let imageOnlyLead = "Take a look at this screenshot."
+    public static let createPRInstruction =
+        "When you're done, commit the changes on a new branch, push it, and open a pull request."
 
-    public static func compose(text: String, attachments: [URL]) -> String {
+    public static func compose(text: String, attachments: [URL], createPR: Bool = false) -> String {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lead = body.isEmpty && !attachments.isEmpty ? imageOnlyLead : body
         let shots = attachments.map { "Screenshot: \($0.path)" }
-        guard !shots.isEmpty else { return lead }
-        return lead + "\n\n" + shots.joined(separator: "\n")
+        let sections = [lead, shots.joined(separator: "\n"), createPR ? createPRInstruction : ""]
+        return sections.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }
 
@@ -117,7 +123,9 @@ public enum LaunchPlanner {
         let hasText = !request.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard hasText || !request.attachments.isEmpty else { throw PlanError.emptyRequest }
 
-        let prompt = PromptComposer.compose(text: request.text, attachments: request.attachments)
+        let prompt = PromptComposer.compose(
+            text: request.text, attachments: request.attachments, createPR: request.createPR
+        )
         let folder = PathExpansion.expand(request.environment.folder, home: home)
 
         switch request.environment.kind {
