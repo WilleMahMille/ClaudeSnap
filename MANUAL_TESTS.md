@@ -66,7 +66,7 @@ Show Snaps Folder).
 ## 3. Keys
 
 - [ ] **⌘↩** inserts a new line (the bar grows upward), and **Return** does not.
-- [ ] **⌘T** lights the Worktree chip orange, its label rolling in from the top; again turns it off, the label rolling out the top. **⌘P** does the same for Create PR, independently of Worktree. With both on, the two chips slide together into one capsule, and apart again when one turns off. Nothing jumps.
+- [ ] **⌘T** lights the Worktree chip orange, its label rolling in from the top; again turns it off, the label rolling out the top. **⌘P** does the same for Create PR, independently of Worktree. With both on, the two chips slide together into one capsule, and apart again when one turns off. Nothing jumps. Turn Create PR on and click Worktree rapidly many times, then the other way round: each chip's text stays inside its capsule and both glide; nothing snaps.
 - [ ] **⌘E** / **⌘⇧E** step through every folder in Claude Desktop's Folder menu, most recently used first, plus any from config.json. The name rolls (up for ⌘E, down for ⌘⇧E, one step the other way when wrapping around) and the width eases to the new name.
 - [ ] **⌘C** with nothing selected clears all text and screenshots (environment and Worktree stay). With text selected, ⌘C copies instead.
 - [ ] **⌘V / ⌘A / ⌘Z** work in the text.
