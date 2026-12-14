@@ -129,6 +129,49 @@ struct LaunchPlannerTests {
         #expect(launch.prompt.contains("Screenshot: /snaps/abc/screenshot-1.png"))
     }
 
+    @Test("SSH environment copies screenshots to the host and points the prompt there")
+    func sshPlan() throws {
+        let ssh = SnapEnvironment(name: "devbox", kind: .desktop, folder: "/home/me/repo", claudeEnvironment: "devbox", sshHost: "box")
+        let plan = try LaunchPlanner.plan(request(ssh), config: .defaults, home: home, promptFile: promptFile)
+        guard case let .desktop(launch) = plan else {
+            Issue.record("expected desktop plan, got \(plan)")
+            return
+        }
+        #expect(launch.claudeEnvironment == "devbox")
+        #expect(launch.remoteCopy == RemoteCopy(host: "box", directory: ".claudesnap/snaps/abc", files: [shot]))
+        #expect(launch.prompt.contains("Screenshot: ~/.claudesnap/snaps/abc/screenshot-1.png"))
+        #expect(launch.prompt.contains("/snaps/abc/screenshot-1.png\n") == false)
+        let textOnly = SnapRequest(text: "hi", attachments: [], useWorktree: false, environment: ssh)
+        guard case let .desktop(plain) = try LaunchPlanner.plan(textOnly, config: .defaults, home: home, promptFile: promptFile) else {
+            Issue.record("expected desktop plan")
+            return
+        }
+        #expect(plain.remoteCopy == nil)
+    }
+
+    @Test("Remote copy runs non-interactively and quotes the folder")
+    func remoteCopyArguments() {
+        let copy = RemoteCopy(host: "box", directory: ".claudesnap/snaps/a b", files: [shot])
+        #expect(copy.mkdirArguments == ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "box", "mkdir -p '.claudesnap/snaps/a b'"])
+        #expect(copy.scpArguments == ["-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "/snaps/abc/screenshot-1.png", "box:.claudesnap/snaps/a b/"])
+    }
+
+    @Test("Environment labels match the longest known name before the host suffix")
+    func environmentNames() {
+        let names: Set = ["tandemhealth", "tandemhealth devbox"]
+        #expect(DesktopEnvironmentName.match("tandemhealth devbox wilhelm devbox", among: names) == "tandemhealth devbox")
+        #expect(DesktopEnvironmentName.match("tandemhealth", among: names) == "tandemhealth")
+        #expect(DesktopEnvironmentName.match("tandemhealthy", among: names) == nil)
+        #expect(DesktopEnvironmentName.shownInPicker("Environment: tandemhealth devbox · wilhelm devbox", among: names) == "tandemhealth devbox")
+        #expect(DesktopEnvironmentName.shownInPicker("Model: tandemhealth", among: names) == nil)
+    }
+
+    @Test("Prompt readback skips links, which Claude Desktop shows as chips")
+    func promptReadbackLinks() {
+        #expect(PromptText.sameWords("see  here", "see https://example.com/x here"))
+        #expect(PromptText.sameWords("see there", "see https://example.com/x here") == false)
+    }
+
     @Test("Prompt readback ignores line-break and whitespace differences")
     func promptReadback() {
         #expect(PromptText.sameWords("why?\n\nScreenshot: /a b.png\n", "why?\nScreenshot: /a b.png"))

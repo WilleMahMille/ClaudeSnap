@@ -39,18 +39,27 @@ public enum DesktopFolders {
             .filter(exists)
     }
 
-    /// The configured environments, then one Claude Desktop environment per
-    /// detected folder that isn't configured already.
-    public static func environments(configured: [SnapEnvironment], detected: [String], home: String) -> [SnapEnvironment] {
-        let configuredFolders = Set(configured.map { normalized(PathExpansion.expand($0.folder, home: home)) })
-        let extra = detected.filter { !configuredFolders.contains(normalized($0)) }
+    /// The configured environments, then Claude Desktop's environments, then
+    /// one environment per detected folder that none of those cover.
+    public static func environments(
+        configured: [SnapEnvironment], presets: [SnapEnvironment] = [], detected: [String], home: String
+    ) -> [SnapEnvironment] {
+        let configuredKeys = Set(configured.map { key($0, home: home) })
+        let newPresets = presets.filter { !configuredKeys.contains(key($0, home: home)) }
+        let localFolders = Set((configured + newPresets).filter { $0.sshHost == nil }
+            .map { normalized(PathExpansion.expand($0.folder, home: home)) })
+        let extra = detected.filter { !localFolders.contains(normalized($0)) }
         let names = extra.map { URL(fileURLWithPath: $0).lastPathComponent }
         let detectedEnvironments = zip(extra, names).map { folder, name in
             let isShared = names.filter { $0 == name }.count > 1
             let parent = URL(fileURLWithPath: folder).deletingLastPathComponent().lastPathComponent
             return SnapEnvironment(name: isShared ? "\(parent)/\(name)" : name, kind: .desktop, folder: folder)
         }
-        return configured + detectedEnvironments
+        return configured + newPresets + detectedEnvironments
+    }
+
+    private static func key(_ environment: SnapEnvironment, home: String) -> String {
+        (environment.sshHost.map { "\($0):" } ?? "") + normalized(PathExpansion.expand(environment.folder, home: home))
     }
 
     private static func normalized(_ path: String) -> String {

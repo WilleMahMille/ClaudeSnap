@@ -49,6 +49,42 @@ struct DesktopFoldersTests {
         ])
     }
 
+    @Test("Claude Desktop environments come after configured ones and cover their local folder")
+    func mergesPresets() {
+        let local = SnapEnvironment(name: "app", kind: .desktop, folder: "/Users/me/r/app", claudeEnvironment: "app")
+        let remote = SnapEnvironment(name: "box", kind: .desktop, folder: "/Users/me/r/site", claudeEnvironment: "box", sshHost: "box")
+        let configured = [SnapEnvironment(name: "Mine", kind: .desktop, folder: "~/r/app")]
+        let merged = DesktopFolders.environments(
+            configured: configured, presets: [local, remote], detected: ["/Users/me/r/app", "/Users/me/r/site"], home: home
+        )
+        #expect(merged == [
+            configured[0],
+            remote,
+            SnapEnvironment(name: "site", kind: .desktop, folder: "/Users/me/r/site"),
+        ])
+        let withoutConfig = DesktopFolders.environments(configured: [], presets: [local], detected: ["/Users/me/r/app"], home: home)
+        #expect(withoutConfig == [local])
+    }
+
+    @Test("Reads local and SSH environments from Claude Desktop, most recently used first")
+    func presets() {
+        let presets = #"""
+        {"byAccount":{"acc":{"presets":[
+          {"id":"1","name":"repo","lastUsedAt":10,"target":{"kind":"local","cwd":"/Users/me/repo"}},
+          {"id":"2","name":"devbox","lastUsedAt":20,"target":{"kind":"ssh","sshConfigId":"s1","cwd":"/home/me/repo"}},
+          {"id":"3","name":"gone","lastUsedAt":30,"target":{"kind":"ssh","sshConfigId":"missing","cwd":"/home/me/x"}},
+          {"id":"4","name":"cloud","lastUsedAt":40,"target":{"kind":"cloud"}}
+        ]}}}
+        """#
+        let ssh = #"{"configs":[{"id":"s1","sshHost":"me@box"}]}"#
+        let environments = DesktopPresets.environments(presetsJSON: Data(presets.utf8), sshConfigsJSON: Data(ssh.utf8))
+        #expect(environments == [
+            SnapEnvironment(name: "devbox", kind: .desktop, folder: "/home/me/repo", claudeEnvironment: "devbox", sshHost: "me@box"),
+            SnapEnvironment(name: "repo", kind: .desktop, folder: "/Users/me/repo", claudeEnvironment: "repo"),
+        ])
+        #expect(DesktopPresets.environments(presetsJSON: Data("nope".utf8), sshConfigsJSON: nil).isEmpty)
+    }
+
     @Test("Folders with the same name get their parent folder added")
     func disambiguates() {
         let merged = DesktopFolders.environments(configured: [], detected: ["/a/web", "/b/web", "/c/api"], home: home)
