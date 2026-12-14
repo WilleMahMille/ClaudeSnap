@@ -170,6 +170,7 @@ struct LaunchPlannerTests {
     func promptReadbackLinks() {
         #expect(PromptText.sameWords("see  here", "see https://example.com/x here"))
         #expect(PromptText.sameWords("see there", "see https://example.com/x here") == false)
+        #expect(PromptText.sameWords("see example.com here", "see https://example.com/x here"))
     }
 
     @Test("Prompt readback ignores line-break and whitespace differences")

@@ -73,11 +73,20 @@ public enum LaunchPlan: Sendable, Equatable {
 public enum PromptText {
     /// Same words in the same order, whatever the whitespace and line breaks.
     public static func sameWords(_ lhs: String, _ rhs: String) -> Bool {
-        words(lhs) == words(rhs)
+        let hosts = linkHosts(lhs).union(linkHosts(rhs))
+        return words(lhs, hiding: hosts) == words(rhs, hiding: hosts)
     }
 
-    private static func words(_ text: String) -> [Substring] {
-        text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).filter { !$0.contains("://") }
+    private static func linkHosts(_ text: String) -> Set<String> {
+        Set(tokens(text).filter { $0.contains("://") }.compactMap { URL(string: String($0))?.host })
+    }
+
+    private static func words(_ text: String, hiding hosts: Set<String>) -> [Substring] {
+        tokens(text).filter { !$0.contains("://") && !hosts.contains(String($0)) }
+    }
+
+    private static func tokens(_ text: String) -> [Substring] {
+        text.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
     }
 }
 
