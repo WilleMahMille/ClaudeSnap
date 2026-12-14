@@ -52,11 +52,11 @@ public struct RemoteCopy: Sendable, Equatable {
     public let files: [URL]
 
     public var mkdirArguments: [String] {
-        Self.sshOptions + [host, "mkdir -p \(ShellQuote.single(directory))"]
+        Self.sshOptions + ["--", host, "mkdir -p \(ShellQuote.single(directory))"]
     }
 
     public var scpArguments: [String] {
-        ["-q"] + Self.sshOptions + files.map(\.path) + ["\(host):\(directory)/"]
+        ["-q"] + Self.sshOptions + ["--"] + files.map(\.path) + ["\(host):\(directory)/"]
     }
 
     public var remotePaths: [String] {

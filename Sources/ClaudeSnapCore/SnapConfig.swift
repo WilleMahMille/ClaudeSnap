@@ -167,8 +167,8 @@ public struct SnapConfig: Codable, Sendable, Equatable {
         guard env.folder.hasPrefix("/") || env.folder == "~" || env.folder.hasPrefix("~/") else {
             throw ConfigError.invalid("environment \"\(env.name)\": folder must start with / or ~/.")
         }
-        if env.sshHost != nil, env.kind != .desktop || env.claudeEnvironment == nil {
-            throw ConfigError.invalid("environment \"\(env.name)\": sshHost needs kind \"desktop\" and the claudeEnvironment to pick.")
+        if let host = env.sshHost, host.isEmpty || host.hasPrefix("-") || env.kind != .desktop || env.claudeEnvironment == nil {
+            throw ConfigError.invalid("environment \"\(env.name)\": sshHost must be a host name, with kind \"desktop\" and the claudeEnvironment to pick.")
         }
     }
 
