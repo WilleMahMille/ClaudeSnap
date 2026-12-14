@@ -38,8 +38,30 @@ public struct BackgroundLaunch: Sendable, Equatable {
 public struct DesktopLaunch: Sendable, Equatable {
     /// Absolute folder the session runs in.
     public let folder: String
+    public let claudeEnvironment: String?
     public let prompt: String
     public let useWorktree: Bool
+    public let remoteCopy: RemoteCopy?
+}
+
+public struct RemoteCopy: Sendable, Equatable {
+    public static let sshOptions = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+
+    public let host: String
+    public let directory: String
+    public let files: [URL]
+
+    public var mkdirArguments: [String] {
+        Self.sshOptions + [host, "mkdir -p \(ShellQuote.single(directory))"]
+    }
+
+    public var scpArguments: [String] {
+        ["-q"] + Self.sshOptions + files.map(\.path) + ["\(host):\(directory)/"]
+    }
+
+    public var remotePaths: [String] {
+        files.map { "~/\(directory)/\($0.lastPathComponent)" }
+    }
 }
 
 public enum LaunchPlan: Sendable, Equatable {
@@ -55,7 +77,7 @@ public enum PromptText {
     }
 
     private static func words(_ text: String) -> [Substring] {
-        text.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+        text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).filter { !$0.contains("://") }
     }
 }
 
@@ -80,15 +102,32 @@ public enum DesktopFolder {
     }
 }
 
+public enum DesktopEnvironmentName {
+    public static let pickerPrefix = "Environment: "
+
+    public static func match(_ label: String, among names: Set<String>) -> String? {
+        names.filter { label == $0 || label.hasPrefix($0 + " ") }.max { $0.count < $1.count }
+    }
+
+    public static func shownInPicker(_ label: String, among names: Set<String>) -> String? {
+        guard label.hasPrefix(pickerPrefix) else { return nil }
+        return match(String(label.dropFirst(pickerPrefix.count)), among: names)
+    }
+}
+
 public enum PromptComposer {
     public static let imageOnlyLead = "Take a look at this screenshot."
     public static let createPRInstruction =
         "When you're done, commit the changes on a new branch, push it, and open a pull request."
 
     public static func compose(text: String, attachments: [URL], createPR: Bool = false) -> String {
+        compose(text: text, attachmentPaths: attachments.map(\.path), createPR: createPR)
+    }
+
+    public static func compose(text: String, attachmentPaths: [String], createPR: Bool = false) -> String {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lead = body.isEmpty && !attachments.isEmpty ? imageOnlyLead : body
-        let shots = attachments.map { "Screenshot: \($0.path)" }
+        let lead = body.isEmpty && !attachmentPaths.isEmpty ? imageOnlyLead : body
+        let shots = attachmentPaths.map { "Screenshot: \($0)" }
         let sections = [lead, shots.joined(separator: "\n"), createPR ? createPRInstruction : ""]
         return sections.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
@@ -123,10 +162,19 @@ public enum LaunchPlanner {
         let hasText = !request.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard hasText || !request.attachments.isEmpty else { throw PlanError.emptyRequest }
 
-        let prompt = PromptComposer.compose(
-            text: request.text, attachments: request.attachments, createPR: request.createPR
-        )
         let folder = PathExpansion.expand(request.environment.folder, home: home)
+        let remoteCopy = request.environment.sshHost.flatMap { host in
+            request.attachments.isEmpty ? nil : RemoteCopy(
+                host: host,
+                directory: "\(remoteSnapsDirectory)/\(promptFile.deletingLastPathComponent().lastPathComponent)",
+                files: request.attachments
+            )
+        }
+        let prompt = PromptComposer.compose(
+            text: request.text,
+            attachmentPaths: remoteCopy?.remotePaths ?? request.attachments.map(\.path),
+            createPR: request.createPR
+        )
 
         switch request.environment.kind {
         case .terminal:
@@ -136,9 +184,14 @@ public enum LaunchPlanner {
                 config: config, promptFile: promptFile
             ))
         case .desktop:
-            return .desktop(DesktopLaunch(folder: folder, prompt: prompt, useWorktree: request.useWorktree))
+            return .desktop(DesktopLaunch(
+                folder: folder, claudeEnvironment: request.environment.claudeEnvironment, prompt: prompt,
+                useWorktree: request.useWorktree, remoteCopy: remoteCopy
+            ))
         }
     }
+
+    public static let remoteSnapsDirectory = ".claudesnap/snaps"
 
     public static let notLoggedInMessage =
         "Claude Code is not logged in. Run claude in a terminal and use /login, then send again."

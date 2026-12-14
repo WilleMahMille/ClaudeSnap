@@ -14,22 +14,30 @@ public struct SnapEnvironment: Codable, Sendable, Equatable {
     public var name: String
     public var kind: EnvironmentKind
     public var folder: String
+    public var claudeEnvironment: String?
+    public var sshHost: String?
 
-    public init(name: String, kind: EnvironmentKind, folder: String) {
+    public init(
+        name: String, kind: EnvironmentKind, folder: String, claudeEnvironment: String? = nil, sshHost: String? = nil
+    ) {
         self.name = name
         self.kind = kind
         self.folder = folder
+        self.claudeEnvironment = claudeEnvironment
+        self.sshHost = sshHost
     }
 
     public var supportsWorktree: Bool { true }
 
-    private enum CodingKeys: String, CodingKey { case name, kind, folder }
+    private enum CodingKeys: String, CodingKey { case name, kind, folder, claudeEnvironment, sshHost }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = try container.decode(String.self, forKey: .name)
         kind = try container.decodeIfPresent(EnvironmentKind.self, forKey: .kind) ?? .desktop
         folder = try container.decode(String.self, forKey: .folder)
+        claudeEnvironment = try container.decodeIfPresent(String.self, forKey: .claudeEnvironment)
+        sshHost = try container.decodeIfPresent(String.self, forKey: .sshHost)
     }
 }
 
@@ -158,6 +166,9 @@ public struct SnapConfig: Codable, Sendable, Equatable {
         }
         guard env.folder.hasPrefix("/") || env.folder == "~" || env.folder.hasPrefix("~/") else {
             throw ConfigError.invalid("environment \"\(env.name)\": folder must start with / or ~/.")
+        }
+        if env.sshHost != nil, env.kind != .desktop || env.claudeEnvironment == nil {
+            throw ConfigError.invalid("environment \"\(env.name)\": sshHost needs kind \"desktop\" and the claudeEnvironment to pick.")
         }
     }
 

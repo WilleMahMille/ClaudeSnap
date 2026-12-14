@@ -53,6 +53,8 @@ struct SnapConfigTests {
         #"{"environments":[{"name":"A","folder":"relative/path"}]}"#,
         #"{"hotkey":"cmd+banana","environments":[{"name":"A","folder":"/x"}]}"#,
         #"{"claudeCommand":"  ","environments":[{"name":"A","folder":"/x"}]}"#,
+        #"{"environments":[{"name":"A","folder":"/x","sshHost":"box"}]}"#,
+        #"{"environments":[{"name":"A","kind":"terminal","folder":"/x","sshHost":"box","claudeEnvironment":"A"}]}"#,
     ])
     func validation(json: String) throws {
         let config = try SnapConfig.decode(Data(json.utf8))
