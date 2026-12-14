@@ -56,7 +56,7 @@ enum DesktopSender {
             let (field, page) = try await openNewSession()
             let controls = { page.descendants() }
             if let name = launch.claudeEnvironment {
-                try await chooseEnvironment(name, root: root(), controls: controls)
+                try await chooseEnvironment(name, controls: controls)
             } else {
                 try await chooseFolder(launch.folder, home: home, root: root(), controls: controls)
             }
@@ -136,7 +136,10 @@ enum DesktopSender {
             return true
         }
         if useLink, let link = URL(string: "claude://code/new") {
-            SendLog.step("opened claude://code/new: \(NSWorkspace.shared.open(link))")
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            NSWorkspace.shared.open(link, configuration: configuration)
+            SendLog.step("opened claude://code/new")
             return true
         }
         let menuItem = root.nodes("AXMenuBar").flatMap { $0.descendants() }
@@ -160,7 +163,9 @@ enum DesktopSender {
         for _ in 0..<pageSearchDepth {
             guard let parent = node.parent else { return nil }
             node = parent
-            if node.descendants().contains(where: { $0.role == "AXHeading" && $0.label == "New session" }) {
+            let below = node.descendants()
+            guard below.filter(isPromptField).count == 1 else { return nil }
+            if below.contains(where: { $0.role == "AXHeading" && $0.label == "New session" }) {
                 return node
             }
         }
@@ -172,7 +177,11 @@ enum DesktopSender {
     }
 
     private static func promptFields(in root: AXNode) -> [AXNode] {
-        root.descendants().filter { $0.role == "AXTextArea" && $0.string(kAXDescriptionAttribute) == promptDescription }
+        root.descendants().filter(isPromptField)
+    }
+
+    private static func isPromptField(_ node: AXNode) -> Bool {
+        node.role == "AXTextArea" && node.string(kAXDescriptionAttribute) == promptDescription
     }
 
     private static func picker(in controls: [AXNode]) -> AXNode? {
@@ -184,17 +193,18 @@ enum DesktopSender {
 
     private static func chooseFolder(_ folder: String, home: String, root: AXNode, controls: @escaping () -> [AXNode]) async throws {
         let name = DesktopFolder.recentName(for: folder)
+        let names = knownEnvironmentNames(plus: name)
         let showsTarget = {
             controls().contains {
                 DesktopFolder.pickerShows($0.label, folder: folder, home: home)
-                    || DesktopEnvironmentName.shownInPicker($0.label, among: [name]) == name
+                    || DesktopEnvironmentName.shownInPicker($0.label, among: names) == name
             }
         }
         let picker = { picker(in: controls()) }
         let pickerLabel = { picker()?.label ?? "no folder picker" }
         SendLog.step("folder picker shows \"\(pickerLabel())\"")
         if showsTarget() { return }
-        let picked = await pickFromRecentList(name, among: [name], controls: controls, done: showsTarget)
+        let picked = await pickFromRecentList(name, among: names, controls: controls, done: showsTarget)
         if !picked, await pickFromFolderMenu(name, root: root, picker: picker, done: showsTarget) == false {
             SendLog.step("no matching folder; picker shows \"\(pickerLabel())\"")
             throw SendError.folderUnavailable(folder)
@@ -202,8 +212,12 @@ enum DesktopSender {
         SendLog.step("folder picker now shows \"\(pickerLabel())\"")
     }
 
-    private static func chooseEnvironment(_ name: String, root: AXNode, controls: @escaping () -> [AXNode]) async throws {
-        let names = Set(DesktopFolderScanner.presetEnvironments().compactMap(\.claudeEnvironment)).union([name])
+    private static func knownEnvironmentNames(plus name: String) -> Set<String> {
+        Set(DesktopFolderScanner.presetEnvironments().compactMap(\.claudeEnvironment)).union([name])
+    }
+
+    private static func chooseEnvironment(_ name: String, controls: @escaping () -> [AXNode]) async throws {
+        let names = knownEnvironmentNames(plus: name)
         let picker = { picker(in: controls()) }
         let showsTarget = { picker().flatMap { DesktopEnvironmentName.shownInPicker($0.label, among: names) } == name }
         SendLog.step("environment picker shows \"\(picker()?.label ?? "no environment picker")\"")
@@ -316,7 +330,10 @@ enum DesktopSender {
         func walk(_ node: AXNode, _ depth: Int) {
             guard lines.count < 40_000, depth < 80 else { return }
             var parts = [node.role]
-            for (key, attribute) in [("title", kAXTitleAttribute), ("desc", kAXDescriptionAttribute), ("value", kAXValueAttribute)] {
+            let textRoles = ["AXStaticText", "AXTextArea", "AXTextField"]
+            let attributes = [("title", kAXTitleAttribute), ("desc", kAXDescriptionAttribute)]
+                + (textRoles.contains(node.role) ? [] : [("value", kAXValueAttribute)])
+            for (key, attribute) in attributes {
                 if let text = node.string(attribute), !text.isEmpty {
                     parts.append("\(key)=\"\(text.prefix(80).replacingOccurrences(of: "\n", with: " "))\"")
                 }
