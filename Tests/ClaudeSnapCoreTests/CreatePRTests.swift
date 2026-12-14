@@ -39,7 +39,7 @@ struct CreatePRTests {
     func promptInstruction() {
         let prompt = PromptComposer.compose(text: "fix the header", attachments: [shot], createPR: true)
         #expect(prompt.hasPrefix("fix the header"))
-        #expect(prompt.contains("Screenshot: /tmp/snap-1.png"))
+        #expect(prompt.contains("- /tmp/snap-1.png"))
         #expect(prompt.hasSuffix(PromptComposer.createPRInstruction))
     }
 
