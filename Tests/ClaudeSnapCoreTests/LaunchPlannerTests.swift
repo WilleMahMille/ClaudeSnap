@@ -17,14 +17,14 @@ struct LaunchPlannerTests {
     @Test("Prompt lists screenshots after the text")
     func promptComposition() {
         let prompt = PromptComposer.compose(text: "  why?  ", attachments: [shot, shot])
-        #expect(prompt == "why?\n\nScreenshot: /snaps/abc/screenshot-1.png\nScreenshot: /snaps/abc/screenshot-1.png")
+        #expect(prompt == "why?\n\n\(PromptComposer.attachmentsLead)\n- /snaps/abc/screenshot-1.png\n- /snaps/abc/screenshot-1.png")
     }
 
     @Test("Prompt with only a screenshot still asks something")
     func promptImageOnly() {
         let prompt = PromptComposer.compose(text: "", attachments: [shot])
         #expect(prompt.hasPrefix(PromptComposer.imageOnlyLead))
-        #expect(prompt.contains("Screenshot: /snaps/abc/screenshot-1.png"))
+        #expect(prompt.contains("- /snaps/abc/screenshot-1.png"))
     }
 
     @Test("Shell quoting survives single quotes")
@@ -126,7 +126,7 @@ struct LaunchPlannerTests {
         #expect(launch.folder == "/Users/me/code/repo")
         #expect(launch.useWorktree)
         #expect(launch.prompt.hasPrefix("why is this red?"))
-        #expect(launch.prompt.contains("Screenshot: /snaps/abc/screenshot-1.png"))
+        #expect(launch.prompt.contains("- /snaps/abc/screenshot-1.png"))
     }
 
     @Test("SSH environment copies screenshots to the host and points the prompt there")
@@ -139,7 +139,7 @@ struct LaunchPlannerTests {
         }
         #expect(launch.claudeEnvironment == "devbox")
         #expect(launch.remoteCopy == RemoteCopy(host: "box", directory: ".claudesnap/snaps/abc", files: [shot]))
-        #expect(launch.prompt.contains("Screenshot: ~/.claudesnap/snaps/abc/screenshot-1.png"))
+        #expect(launch.prompt.contains("- ~/.claudesnap/snaps/abc/screenshot-1.png"))
         #expect(launch.prompt.contains("/snaps/abc/screenshot-1.png\n") == false)
         let textOnly = SnapRequest(text: "hi", attachments: [], useWorktree: false, environment: ssh)
         guard case let .desktop(plain) = try LaunchPlanner.plan(textOnly, config: .defaults, home: home, promptFile: promptFile) else {

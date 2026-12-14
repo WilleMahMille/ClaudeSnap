@@ -126,6 +126,7 @@ public enum DesktopEnvironmentName {
 
 public enum PromptComposer {
     public static let imageOnlyLead = "Take a look at this screenshot."
+    public static let attachmentsLead = "Attached context (read each with the Read tool):"
     public static let createPRInstruction =
         "When you're done, commit the changes on a new branch, push it, and open a pull request."
 
@@ -136,8 +137,8 @@ public enum PromptComposer {
     public static func compose(text: String, attachmentPaths: [String], createPR: Bool = false) -> String {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lead = body.isEmpty && !attachmentPaths.isEmpty ? imageOnlyLead : body
-        let shots = attachmentPaths.map { "Screenshot: \($0)" }
-        let sections = [lead, shots.joined(separator: "\n"), createPR ? createPRInstruction : ""]
+        let shots = attachmentPaths.isEmpty ? "" : ([attachmentsLead] + attachmentPaths.map { "- \($0)" }).joined(separator: "\n")
+        let sections = [lead, shots, createPR ? createPRInstruction : ""]
         return sections.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }
