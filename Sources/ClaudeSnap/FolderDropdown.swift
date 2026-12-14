@@ -119,6 +119,6 @@ struct FolderDropdown: View {
             .animation(.smooth(duration: 0.3).delay(Double(order) * 0.026), value: appeared)
             .onHover { if $0 { onHighlight(index) } }
             .onTapGesture { onPick(index) }
-            .help(environments.indices.contains(index) ? environments[index].folder : "")
+            .help(environments.indices.contains(index) ? environments[index].location : "")
     }
 }

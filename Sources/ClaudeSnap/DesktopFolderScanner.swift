@@ -4,8 +4,9 @@ import ClaudeSnapCore
 /// Reads the folders Claude Desktop's Code sessions were started in, from
 /// ~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/*.json.
 enum DesktopFolderScanner {
-    static let sessionsDirectory = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
+    static let claudeDirectory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Claude")
+    static let sessionsDirectory = claudeDirectory.appendingPathComponent("claude-code-sessions")
     /// Session files are small; anything bigger is not one.
     private static let maxFileBytes = 5_000_000
 
@@ -33,16 +34,26 @@ enum DesktopFolderScanner {
         }
     }
 
+    static func presetEnvironments() -> [SnapEnvironment] {
+        guard let presets = try? Data(contentsOf: claudeDirectory.appendingPathComponent("ccd-session-presets.json")) else {
+            return []
+        }
+        let sshConfigs = try? Data(contentsOf: claudeDirectory.appendingPathComponent("ssh_configs.json"))
+        return DesktopPresets.environments(presetsJSON: presets, sshConfigsJSON: sshConfigs)
+    }
+
     /// The config's environments plus every detected folder, if detection is on.
     static func effectiveConfig(_ config: SnapConfig) -> SnapConfig {
         guard config.detectClaudeDesktopFolders else { return config }
         let detected = recentFolders()
+        let presets = presetEnvironments()
         let environments = DesktopFolders.environments(
             configured: config.environments,
+            presets: presets,
             detected: detected,
             home: FileManager.default.homeDirectoryForCurrentUser.path
         )
-        Log.app.info("Environments: \(config.environments.count) configured, \(detected.count) from Claude Desktop")
+        Log.app.info("Environments: \(config.environments.count) configured, \(presets.count) Claude Desktop environments, \(detected.count) folders")
         return config.withEnvironments(environments)
     }
 }
