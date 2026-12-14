@@ -40,8 +40,11 @@ time the composer opens it reads the folders your Claude Desktop Code sessions
 were started in (from `~/Library/Application Support/Claude/claude-code-sessions/`),
 most recently used first, the same list Claude Desktop shows in its Folder
 menu. Worktrees count as their repository, and folders that no longer exist
-are skipped. **⌘E** / **⌘⇧E** step through them; the last one you sent to is
-selected next time.
+are skipped. The environments saved in Claude Desktop's environment picker
+come first, including SSH ones: for those, ClaudeSnap copies the screenshots
+to `~/.claudesnap/snaps/` on the host (with `ssh`/`scp`, so the host needs
+key-based login) and the prompt points there. **⌘E** / **⌘⇧E** step through
+them; the last one you sent to is selected next time.
 
 Extra environments, and the other settings, live in
 `~/Library/Application Support/ClaudeSnap/config.json` (menu bar icon › Edit Config…,
@@ -56,21 +59,26 @@ then Reload Config). Environments listed there come first; set
   "worktreeByDefault": false,
   "detectClaudeDesktopFolders": true,
   "environments": [
-    { "name": "Scratch", "kind": "desktop", "folder": "~/code/scratch" }
+    { "name": "Scratch", "kind": "desktop", "folder": "~/code/scratch" },
+    { "name": "Devbox", "folder": "/home/me/repo", "claudeEnvironment": "devbox", "sshHost": "me@devbox" }
   ]
 }
 ```
 
 - **`desktop`** (the default) starts a new session in Claude Desktop's Code
-  tab and sends it. Claude Desktop must be running. ClaudeSnap drives it
-  through Accessibility without bringing it forward: it presses **New**,
-  picks `folder` (from the Recent folders list, else the Folder menu, else its
-  search field), sets **Worktree** to match
+  tab and sends it. ClaudeSnap drives it through Accessibility without
+  bringing it forward: it presses **New** (starting Claude Desktop if needed,
+  and retrying for up to 3 minutes while it restarts for an update),
+  picks `claudeEnvironment` by its name in Claude Desktop's environment list
+  if set, else `folder` (from the Recent folders list, else the Folder menu,
+  else its search field), sets **Worktree** to match
   **⌘T**, fills in the prompt and presses **Send**, checking each step. It
   only ever writes into the empty prompt of a brand-new session, never into
   an existing conversation. `folder` must be one Claude Desktop can find in
   its Folder menu (start one session there from Claude Desktop once). If a step fails, the reason is shown in the bar and your
-  draft stays. The prompt lists the screenshot paths, which Claude reads.
+  draft stays, and Claude Desktop's accessibility tree is saved to
+  `~/Library/Logs/ClaudeSnap/claude-ax-failure.txt` next to the send log.
+  `sshHost` (with `claudeEnvironment`) copies the screenshots to that host first. The prompt lists the screenshot paths, which Claude reads.
 - **`terminal`** starts a background Claude Code CLI session in `folder`
   instead (`claude --bg [-w] -n "ClaudeSnap: <first line>" --add-dir <snap folder> -- "<prompt>"`),
   through your interactive login shell. It uses the CLI's own login and
