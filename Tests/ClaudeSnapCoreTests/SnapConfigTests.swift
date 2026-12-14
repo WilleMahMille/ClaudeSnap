@@ -54,6 +54,7 @@ struct SnapConfigTests {
         #"{"hotkey":"cmd+banana","environments":[{"name":"A","folder":"/x"}]}"#,
         #"{"claudeCommand":"  ","environments":[{"name":"A","folder":"/x"}]}"#,
         #"{"environments":[{"name":"A","folder":"/x","sshHost":"box"}]}"#,
+        #"{"environments":[{"name":"A","folder":"/x","sshHost":"-oProxyCommand=x","claudeEnvironment":"A"}]}"#,
         #"{"environments":[{"name":"A","kind":"terminal","folder":"/x","sshHost":"box","claudeEnvironment":"A"}]}"#,
     ])
     func validation(json: String) throws {

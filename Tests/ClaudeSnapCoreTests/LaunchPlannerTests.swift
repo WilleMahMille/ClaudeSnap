@@ -152,8 +152,8 @@ struct LaunchPlannerTests {
     @Test("Remote copy runs non-interactively and quotes the folder")
     func remoteCopyArguments() {
         let copy = RemoteCopy(host: "box", directory: ".claudesnap/snaps/a b", files: [shot])
-        #expect(copy.mkdirArguments == ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "box", "mkdir -p '.claudesnap/snaps/a b'"])
-        #expect(copy.scpArguments == ["-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "/snaps/abc/screenshot-1.png", "box:.claudesnap/snaps/a b/"])
+        #expect(copy.mkdirArguments == ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", "box", "mkdir -p '.claudesnap/snaps/a b'"])
+        #expect(copy.scpArguments == ["-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", "/snaps/abc/screenshot-1.png", "box:.claudesnap/snaps/a b/"])
     }
 
     @Test("Environment labels match the longest known name before the host suffix")

@@ -36,7 +36,9 @@ public enum DesktopPresets {
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let configs = root["configs"] as? [[String: Any]] else { return [:] }
         return configs.reduce(into: [:]) { hosts, config in
-            if let id = config["id"] as? String, let host = config["sshHost"] as? String { hosts[id] = host }
+            if let id = config["id"] as? String, let host = config["sshHost"] as? String, !host.isEmpty, !host.hasPrefix("-") {
+                hosts[id] = host
+            }
         }
     }
 }
