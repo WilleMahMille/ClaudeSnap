@@ -8,40 +8,34 @@ import ClaudeSnapCore
 @MainActor
 enum DesktopSender {
     static let bundleID = "com.anthropic.claudefordesktop"
-    /// Shown only in a brand-new session's prompt; guards against ever
-    /// typing into an existing conversation.
-    static let newSessionPlaceholder = "Describe a task or ask a question"
     private static let promptDescription = "Prompt"
-    private static let controlsDepth = 8
+    private static let pageSearchDepth = 14
 
     enum SendError: Error, CustomStringConvertible {
-        case notRunning
         case noAccessibility
         case dialogOpen
-        case noNewButton
         case newSessionNotReady
         case newSessionHasText
         case folderUnavailable(String)
+        case environmentUnavailable(String)
         case worktreeNotSet
         case textNotAccepted
         case notSent
 
         var description: String {
             switch self {
-            case .notRunning:
-                return "Claude Desktop isn't running. Open it, then send again."
             case .noAccessibility:
                 return "ClaudeSnap needs Accessibility permission to send to Claude Desktop (System Settings › Privacy & Security › Accessibility)."
             case .dialogOpen:
                 return "Claude Desktop is showing a dialog. Deal with it there, then send again."
-            case .noNewButton:
-                return "Couldn't find Claude Desktop's New button. Is the Code tab available?"
             case .newSessionNotReady:
-                return "Claude Desktop didn't open a new Code session in time."
+                return "Claude Desktop didn't open a new Code session within \(openTimeout.components.seconds / 60) minutes."
             case .newSessionHasText:
                 return "Claude Desktop's new-session box already has text in it. Send or clear it there, then send again."
             case .folderUnavailable(let folder):
                 return "Couldn't choose \(folder) in Claude Desktop's Folder menu. Start one session in it from Claude Desktop, then send again."
+            case .environmentUnavailable(let name):
+                return "Couldn't choose the environment \(name) in Claude Desktop. Start one session in it from Claude Desktop, then send again."
             case .worktreeNotSet:
                 return "Couldn't set the Worktree option in Claude Desktop."
             case .textNotAccepted:
@@ -52,79 +46,155 @@ enum DesktopSender {
         }
     }
 
-    static func send(_ launch: DesktopLaunch, home: String) async throws {
-        SendLog.step("Claude Desktop: folder=\(launch.folder) worktree=\(launch.useWorktree) prompt=\(launch.prompt.count) chars")
-        guard AXIsProcessTrusted() else { throw SendError.noAccessibility }
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
-            throw SendError.notRunning
-        }
-        SendLog.step("Claude Desktop pid \(app.processIdentifier), active=\(app.isActive)")
-        let root = AXNode.application(pid: app.processIdentifier)
-        // Electron only builds its accessibility tree once asked to.
-        root.set("AXManualAccessibility", to: kCFBooleanTrue)
+    nonisolated static let openTimeout: Duration = .seconds(180)
+    static let failureDump = SendLog.fileURL.deletingLastPathComponent().appendingPathComponent("claude-ax-failure.txt")
 
-        let field = try await openNewSession(root)
-        let controls = { field.ancestor(levels: controlsDepth).descendants() }
-        try await chooseFolder(launch.folder, home: home, root: root, controls: controls)
-        try await setWorktree(launch.useWorktree, controls: controls)
-        try await submit(launch.prompt, in: field)
-        SendLog.step("sent; frontmost app: \(SendLog.frontmost())")
+    static func send(_ launch: DesktopLaunch, home: String) async throws {
+        SendLog.step("Claude Desktop \(claudeVersion()): folder=\(launch.folder) environment=\(launch.claudeEnvironment ?? "none") worktree=\(launch.useWorktree) prompt=\(launch.prompt.count) chars")
+        guard AXIsProcessTrusted() else { throw SendError.noAccessibility }
+        do {
+            let (field, page) = try await openNewSession()
+            let controls = { page.descendants() }
+            if let name = launch.claudeEnvironment {
+                try await chooseEnvironment(name, root: root(), controls: controls)
+            } else {
+                try await chooseFolder(launch.folder, home: home, root: root(), controls: controls)
+            }
+            try await setWorktree(launch.useWorktree, controls: controls)
+            try await submit(launch.prompt, in: field)
+            SendLog.step("sent; frontmost app: \(SendLog.frontmost())")
+        } catch {
+            dumpTree(to: failureDump)
+            SendLog.step("saved Claude Desktop's accessibility tree to \(failureDump.path)")
+            throw error
+        }
     }
 
     // MARK: - Steps
 
-    private static func openNewSession(_ root: AXNode) async throws -> AXNode {
-        let tree = root.descendants()
-        SendLog.step("read Claude Desktop's window tree (\(tree.count) elements)")
-        if tree.contains(where: { $0.role == "AXSheet" || $0.label.hasPrefix("Trust workspace") }) {
-            throw SendError.dialogOpen
-        }
-        guard let newButton = tree.first(where: { ["AXButton", "AXLink"].contains($0.role) && $0.label == "New" }) else {
-            throw SendError.noNewButton
-        }
-        SendLog.step("pressed New: \(newButton.press())")
-        guard let field = await poll(timeout: .seconds(5), { newSessionPrompt(in: root) }) else {
-            // Never overwrite text someone left in the new-session box.
-            let prompts = promptFields(in: root)
-            SendLog.step("no empty new-session prompt; prompt fields: \(prompts.map(describe))")
-            if prompts.contains(where: isNewSession) {
-                throw SendError.newSessionHasText
-            }
-            throw SendError.newSessionNotReady
-        }
-        SendLog.step("new-session prompt ready")
-        return field
+    private static func runningClaude() -> NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first { !$0.isTerminated }
     }
 
-    private static func newSessionPrompt(in root: AXNode) -> AXNode? {
-        promptFields(in: root).first { node in
-            node.string("AXPlaceholderValue") == newSessionPlaceholder
-                && (node.string(kAXValueAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private static func root() -> AXNode {
+        guard let app = runningClaude() else { return AXNode(element: AXUIElementCreateSystemWide()) }
+        let root = AXNode.application(pid: app.processIdentifier)
+        // Electron only builds its accessibility tree once asked to.
+        root.set("AXManualAccessibility", to: kCFBooleanTrue)
+        return root
+    }
+
+    private static func openNewSession() async throws -> (field: AXNode, page: AXNode) {
+        let deadline = ContinuousClock.now + openTimeout
+        var attempt = 0
+        while ContinuousClock.now < deadline {
+            attempt += 1
+            guard runningClaude() != nil else {
+                await launchClaude()
+                try? await Task.sleep(for: .seconds(2))
+                continue
+            }
+            let root = root()
+            let tree = root.descendants()
+            if tree.contains(where: { $0.role == "AXSheet" || $0.label.hasPrefix("Trust workspace") }) {
+                throw SendError.dialogOpen
+            }
+            if promptFields(in: root).contains(where: { hasText($0) && newSessionPage(of: $0) != nil }) {
+                throw SendError.newSessionHasText
+            }
+            if pressNew(in: tree, root: root, useLink: attempt > 2) {
+                if let found = await poll(timeout: .seconds(15), { newSessionPrompt(in: root) }) {
+                    SendLog.step("new-session prompt ready")
+                    return found
+                }
+                if promptFields(in: root).contains(where: { hasText($0) && newSessionPage(of: $0) != nil }) {
+                    throw SendError.newSessionHasText
+                }
+                SendLog.step("the new session didn't appear; trying again")
+            } else {
+                SendLog.step("found no way to open a new session (\(tree.count) elements); trying again")
+            }
+            try? await Task.sleep(for: .seconds(2))
         }
+        throw SendError.newSessionNotReady
+    }
+
+    private static func launchClaude() async {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
+        SendLog.step("Claude Desktop isn't running; starting it")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+    }
+
+    private static func pressNew(in tree: [AXNode], root: AXNode, useLink: Bool) -> Bool {
+        let isNewButton = { (node: AXNode) in
+            ["AXButton", "AXLink"].contains(node.role) && (node.label == "New" || node.label.hasPrefix("New session in "))
+        }
+        if let button = tree.first(where: isNewButton) {
+            SendLog.step("pressed \"\(button.label)\": \(button.press())")
+            return true
+        }
+        if useLink, let link = URL(string: "claude://code/new") {
+            SendLog.step("opened claude://code/new: \(NSWorkspace.shared.open(link))")
+            return true
+        }
+        let menuItem = root.nodes("AXMenuBar").flatMap { $0.descendants() }
+            .first { $0.role == "AXMenuItem" && $0.string(kAXTitleAttribute) == "New Session" }
+        if let menuItem {
+            SendLog.step("pressed File › New Session: \(menuItem.press())")
+            return true
+        }
+        return false
+    }
+
+    private static func newSessionPrompt(in root: AXNode) -> (field: AXNode, page: AXNode)? {
+        for field in promptFields(in: root) where !hasText(field) {
+            if let page = newSessionPage(of: field) { return (field, page) }
+        }
+        return nil
+    }
+
+    private static func newSessionPage(of field: AXNode) -> AXNode? {
+        var node = field
+        for _ in 0..<pageSearchDepth {
+            guard let parent = node.parent else { return nil }
+            node = parent
+            if node.descendants().contains(where: { $0.role == "AXHeading" && $0.label == "New session" }) {
+                return node
+            }
+        }
+        return nil
+    }
+
+    private static func hasText(_ field: AXNode) -> Bool {
+        !(field.string(kAXValueAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private static func promptFields(in root: AXNode) -> [AXNode] {
         root.descendants().filter { $0.role == "AXTextArea" && $0.string(kAXDescriptionAttribute) == promptDescription }
     }
 
-    /// A prompt box on the "New session" screen, whatever it holds.
-    private static func isNewSession(_ field: AXNode) -> Bool {
-        field.ancestor(levels: controlsDepth).descendants().contains { $0.role == "AXHeading" && $0.label == "New session" }
-    }
-
-    private static func describe(_ field: AXNode) -> String {
-        let text = field.string(kAXValueAttribute) ?? ""
-        return "placeholder=\(field.string("AXPlaceholderValue") ?? "none") text=\(text.count) chars newSessionScreen=\(isNewSession(field))"
+    private static func picker(in controls: [AXNode]) -> AXNode? {
+        controls.first {
+            $0.role == "AXPopUpButton"
+                && ($0.label.hasPrefix("Folder: ") || $0.label.hasPrefix(DesktopEnvironmentName.pickerPrefix))
+        }
     }
 
     private static func chooseFolder(_ folder: String, home: String, root: AXNode, controls: @escaping () -> [AXNode]) async throws {
-        let showsTarget = { controls().contains { DesktopFolder.pickerShows($0.label, folder: folder, home: home) } }
-        let picker = { controls().first { $0.role == "AXPopUpButton" && $0.label.hasPrefix("Folder: ") } }
+        let name = DesktopFolder.recentName(for: folder)
+        let showsTarget = {
+            controls().contains {
+                DesktopFolder.pickerShows($0.label, folder: folder, home: home)
+                    || DesktopEnvironmentName.shownInPicker($0.label, among: [name]) == name
+            }
+        }
+        let picker = { picker(in: controls()) }
         let pickerLabel = { picker()?.label ?? "no folder picker" }
         SendLog.step("folder picker shows \"\(pickerLabel())\"")
         if showsTarget() { return }
-        let name = DesktopFolder.recentName(for: folder)
-        let picked = await pickFromRecentList(name, controls: controls, done: showsTarget)
+        let picked = await pickFromRecentList(name, among: [name], controls: controls, done: showsTarget)
         if !picked, await pickFromFolderMenu(name, root: root, picker: picker, done: showsTarget) == false {
             SendLog.step("no matching folder; picker shows \"\(pickerLabel())\"")
             throw SendError.folderUnavailable(folder)
@@ -132,17 +202,31 @@ enum DesktopSender {
         SendLog.step("folder picker now shows \"\(pickerLabel())\"")
     }
 
-    /// The short "Recent folders" list on the new-session screen.
-    private static func pickFromRecentList(_ name: String, controls: () -> [AXNode], done: () -> Bool) async -> Bool {
-        guard let recent = controls()
-            .first(where: { $0.role == "AXList" && $0.label == "Recent folders" })?
-            .descendants()
-            .first(where: { $0.role == "AXButton" && $0.label == name }) else {
-            SendLog.step("\"\(name)\" not in the Recent folders list")
+    private static func chooseEnvironment(_ name: String, root: AXNode, controls: @escaping () -> [AXNode]) async throws {
+        let names = Set(DesktopFolderScanner.presetEnvironments().compactMap(\.claudeEnvironment)).union([name])
+        let picker = { picker(in: controls()) }
+        let showsTarget = { picker().flatMap { DesktopEnvironmentName.shownInPicker($0.label, among: names) } == name }
+        SendLog.step("environment picker shows \"\(picker()?.label ?? "no environment picker")\"")
+        if showsTarget() { return }
+        if await pickFromRecentList(name, among: names, controls: controls, done: showsTarget) { return }
+        SendLog.step("no matching environment; picker shows \"\(picker()?.label ?? "no environment picker")\"")
+        throw SendError.environmentUnavailable(name)
+    }
+
+    /// The short list of recent folders or environments on the new-session screen.
+    private static func pickFromRecentList(
+        _ name: String, among names: Set<String>, controls: () -> [AXNode], done: @escaping () -> Bool
+    ) async -> Bool {
+        let lists = controls().filter {
+            $0.role == "AXList" && ($0.label == "Recent folders" || $0.label.localizedCaseInsensitiveContains("environments"))
+        }
+        guard let button = lists.flatMap({ $0.descendants() })
+            .first(where: { $0.role == "AXButton" && DesktopEnvironmentName.match($0.label, among: names) == name }) else {
+            SendLog.step("\"\(name)\" not in the recent list")
             return false
         }
-        SendLog.step("pressed \"\(name)\" in Recent folders: \(recent.press())")
-        return await poll(timeout: .seconds(2), { done() ? true : nil }) != nil
+        SendLog.step("pressed \"\(button.label)\" in the recent list: \(button.press())")
+        return await poll(timeout: .seconds(15), { done() ? true : nil }) != nil
     }
 
     /// The Folder menu under the prompt: every recent folder, plus a search field.
@@ -171,7 +255,10 @@ enum DesktopSender {
 
     private static func setWorktree(_ wanted: Bool, controls: @escaping () -> [AXNode]) async throws {
         let checkbox = { controls().first { $0.role == "AXCheckBox" && $0.label == "Worktree" } }
-        guard let box = checkbox(), let current = box.number(kAXValueAttribute) else { throw SendError.worktreeNotSet }
+        guard let box = checkbox(), let current = box.number(kAXValueAttribute) else {
+            if wanted { throw SendError.worktreeNotSet }
+            return SendLog.step("no Worktree option; not needed")
+        }
         SendLog.step("Worktree is \(current == 1 ? "on" : "off"), want \(wanted ? "on" : "off")")
         if (current == 1) == wanted { return }
         box.press()
@@ -196,7 +283,9 @@ enum DesktopSender {
         }
         // The Send button only appears once the field has text.
         let send = await poll(timeout: .seconds(2)) {
-            field.ancestor(levels: 5).descendants().first { $0.role == "AXButton" && $0.label == "Send" }
+            (1...8).lazy
+                .compactMap { field.ancestor(levels: $0).descendants(limit: 400).first { $0.role == "AXButton" && $0.label == "Send" } }
+                .first
         }
         SendLog.step("prompt text confirmed")
         guard let send else {
@@ -214,6 +303,32 @@ enum DesktopSender {
             throw SendError.notSent
         }
         SendLog.step("prompt cleared: Claude Desktop took the message")
+    }
+
+    private static func claudeVersion() -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+              let version = Bundle(url: url)?.infoDictionary?["CFBundleShortVersionString"] as? String else { return "?" }
+        return version
+    }
+
+    private static func dumpTree(to url: URL) {
+        var lines = ["Claude Desktop \(claudeVersion())"]
+        func walk(_ node: AXNode, _ depth: Int) {
+            guard lines.count < 40_000, depth < 80 else { return }
+            var parts = [node.role]
+            for (key, attribute) in [("title", kAXTitleAttribute), ("desc", kAXDescriptionAttribute), ("value", kAXValueAttribute)] {
+                if let text = node.string(attribute), !text.isEmpty {
+                    parts.append("\(key)=\"\(text.prefix(80).replacingOccurrences(of: "\n", with: " "))\"")
+                }
+            }
+            if node.string(kAXValueAttribute) == nil, let number = node.number(kAXValueAttribute) {
+                parts.append("value#=\(number)")
+            }
+            lines.append(String(repeating: "  ", count: depth) + parts.joined(separator: " "))
+            node.children.forEach { walk($0, depth + 1) }
+        }
+        walk(root(), 0)
+        try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     /// Re-checks `probe` every 100 ms until it returns a value or time runs out.

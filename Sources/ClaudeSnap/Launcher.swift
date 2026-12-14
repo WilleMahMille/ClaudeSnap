@@ -8,12 +8,14 @@ enum Launcher {
     /// How long `claude --bg` may take to hand off (it can wait on e.g. a
     /// password manager used by the user's shell setup).
     private static let startTimeout: Duration = .seconds(45)
+    private static let copyTimeout: Duration = .seconds(30)
     /// Lines of Claude's output shown in the bar when it fails.
     private static let errorLines = 4
 
     enum LaunchError: Error, CustomStringConvertible {
         case openFailed(String)
         case claudeFailed(status: Int32, output: String)
+        case copyFailed(host: String, output: String)
 
         var description: String {
             switch self {
@@ -21,6 +23,8 @@ enum Launcher {
                 return "Could not start Claude: \(detail)"
             case let .claudeFailed(status, output):
                 return output.isEmpty ? "Claude exited with status \(status)." : output
+            case let .copyFailed(host, output):
+                return "Couldn't copy the screenshots to \(host). \(output)"
             }
         }
     }
@@ -40,6 +44,7 @@ enum Launcher {
             guard !isDryRun else {
                 return Log.launch.info("Dry run: would send to Claude Desktop in \(launch.folder, privacy: .public)")
             }
+            if let copy = launch.remoteCopy { try await copyToRemote(copy) }
             // No focus restore here: nothing is activated, and re-activating would
             // fight the user if they switch to Claude Desktop on purpose.
             try await DesktopSender.send(launch, home: FileManager.default.homeDirectoryForCurrentUser.path)
@@ -58,6 +63,19 @@ enum Launcher {
                 return
             }
         }
+    }
+
+    private static func copyToRemote(_ copy: RemoteCopy) async throws {
+        for (tool, arguments) in [("/usr/bin/ssh", copy.mkdirArguments), ("/usr/bin/scp", copy.scpArguments)] {
+            let result = try await BackgroundRunner.run(
+                executable: tool, arguments: arguments, timeout: copyTimeout,
+                timeoutMessage: "Copying the screenshots to \(copy.host) took over \(copyTimeout.components.seconds) seconds."
+            )
+            guard result.status == 0 else {
+                throw LaunchError.copyFailed(host: copy.host, output: LaunchOutput.relevant(result.output, maxLines: errorLines))
+            }
+        }
+        SendLog.step("copied \(copy.files.count) screenshot(s) to \(copy.host):\(copy.directory)")
     }
 
     private static func runInBackground(_ launch: BackgroundLaunch, folder: SnapFolder) async throws {

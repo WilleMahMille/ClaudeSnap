@@ -105,7 +105,7 @@ private struct SettingsView: View {
                     Toggle(isOn: binding(for: environment)) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(environment.name)
-                            Text(environment.folder)
+                            Text(environment.location)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)

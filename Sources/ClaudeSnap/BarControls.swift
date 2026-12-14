@@ -49,7 +49,7 @@ struct FolderSelector: View {
         // Hover only brightens the text a little; nothing moves.
         .onHover { over in withAnimation(.easeOut(duration: 0.15)) { hovering = over } }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ComposerView.rootSpace)) } action: { onPlaced($0) }
-        .help(current.map { "\($0.folder)  (⌘E next, ⇧⌘E previous)" } ?? "")
+        .help(current.map { "\($0.location)  (⌘E next, ⇧⌘E previous)" } ?? "")
         .animation(BarMotion.spring, value: index)
     }
 }

@@ -13,21 +13,30 @@ enum BackgroundRunner {
 
     enum RunError: Error, CustomStringConvertible {
         case couldNotStart(String)
-        case timedOut(seconds: Int)
+        case timedOut(String)
 
         var description: String {
             switch self {
             case .couldNotStart(let detail): return "Could not start the shell: \(detail)"
-            case .timedOut(let seconds): return "Claude did not start within \(seconds) seconds."
+            case .timedOut(let message): return message
             }
         }
     }
 
     static func run(shell: String, commandLine: String, in folder: String, timeout: Duration) async throws -> Result {
+        try await run(
+            executable: shell, arguments: ["-i", "-l", "-c", commandLine], in: folder, timeout: timeout,
+            timeoutMessage: "Claude did not start within \(timeout.components.seconds) seconds."
+        )
+    }
+
+    static func run(
+        executable: String, arguments: [String], in folder: String? = nil, timeout: Duration, timeoutMessage: String
+    ) async throws -> Result {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: shell)
-        process.arguments = ["-i", "-l", "-c", commandLine]
-        process.currentDirectoryURL = URL(fileURLWithPath: folder, isDirectory: true)
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        if let folder { process.currentDirectoryURL = URL(fileURLWithPath: folder, isDirectory: true) }
         process.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -58,7 +67,7 @@ enum BackgroundRunner {
             }
             group.addTask {
                 try await Task.sleep(for: timeout)
-                throw RunError.timedOut(seconds: Int(timeout.components.seconds))
+                throw RunError.timedOut(timeoutMessage)
             }
             defer { group.cancelAll() }
             do {

@@ -396,6 +396,10 @@ private struct KeyHint: View {
 }
 
 extension SnapEnvironment {
+    var location: String {
+        sshHost.map { "\($0):\(folder)" } ?? folder
+    }
+
     var symbolName: String {
         switch kind {
         case .terminal: return "terminal"
