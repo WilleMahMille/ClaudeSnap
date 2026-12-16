@@ -223,6 +223,7 @@ enum DesktopSender {
         SendLog.step("environment picker shows \"\(picker()?.label ?? "no environment picker")\"")
         if showsTarget() { return }
         if await pickFromRecentList(name, among: names, controls: controls, done: showsTarget) { return }
+        if await pickFromEnvironmentsMenu(name, among: names, root: root(), picker: picker, done: showsTarget) { return }
         SendLog.step("no matching environment; picker shows \"\(picker()?.label ?? "no environment picker")\"")
         throw SendError.environmentUnavailable(name)
     }
@@ -243,6 +244,32 @@ enum DesktopSender {
         return await poll(timeout: .seconds(15), { done() ? true : nil }) != nil
     }
 
+    /// Claude Desktop 19: the Environment menu's Environments submenu lists every saved environment.
+    private static func pickFromEnvironmentsMenu(
+        _ name: String, among names: Set<String>, root: AXNode, picker: () -> AXNode?, done: @escaping () -> Bool
+    ) async -> Bool {
+        guard let menuButton = picker() else { return false }
+        SendLog.step("opened Environment menu: \(menuButton.press())")
+        let items = { root.nodes(kAXWindowsAttribute).flatMap { $0.descendants() }.filter { $0.role.hasPrefix("AXMenuItem") } }
+        let title = { (item: AXNode) in item.string(kAXTitleAttribute) ?? "" }
+        let findItem = { items().first { DesktopEnvironmentName.match(title($0), among: names) == name && title($0).contains("environment") } }
+        var item = await poll(timeout: .milliseconds(300), findItem)
+        if item == nil, let submenu = await poll(timeout: .seconds(2), { items().first { title($0) == "Environments" } }) {
+            SendLog.step("opened Environments submenu: \(submenu.press())")
+            item = await poll(timeout: .seconds(2), findItem)
+        }
+        if let item {
+            SendLog.step("pressed \"\(title(item))\" in the Environment menu: \(item.press())")
+            if await poll(timeout: .seconds(15), { done() ? true : nil }) != nil { return true }
+        } else {
+            SendLog.step("\"\(name)\" not in the Environments menu: \(items().map(title))")
+        }
+        if !items().isEmpty {
+            SendLog.step("closed Environment menu: \(picker()?.press() ?? false)")
+        }
+        return false
+    }
+
     /// The Folder menu under the prompt: every recent folder, plus a search field.
     private static func pickFromFolderMenu(
         _ name: String, root: AXNode, picker: () -> AXNode?, done: () -> Bool
@@ -250,9 +277,9 @@ enum DesktopSender {
         guard let menuButton = picker() else { return false }
         SendLog.step("opened Folder menu: \(menuButton.press())")
         let windows = { root.nodes(kAXWindowsAttribute).flatMap { $0.descendants() } }
-        let findItem = { windows().first { $0.role == "AXMenuItem" && $0.label == name } }
+        let findItem = { windows().first { $0.role == "AXMenuItem" && DesktopEnvironmentName.match($0.label, among: [name]) == name } }
         var item = await poll(timeout: .seconds(2), findItem)
-        if item == nil, let search = windows().first(where: { $0.role == "AXTextField" && $0.label == "Search folders…" }) {
+        if item == nil, let search = windows().first(where: { $0.role == "AXTextField" && ["Search folders…", "Search"].contains($0.label) }) {
             SendLog.step("\"\(name)\" not listed; searching: \(search.set(kAXValueAttribute, to: name as CFString))")
             item = await poll(timeout: .seconds(2), findItem)
         }
@@ -261,7 +288,7 @@ enum DesktopSender {
             if await poll(timeout: .seconds(2), { done() ? true : nil }) != nil { return true }
         }
         // Leave Claude Desktop as it was: close the menu if it is still open.
-        if windows().contains(where: { $0.role == "AXMenuItem" && $0.label == "Open a folder" }) {
+        if windows().contains(where: { $0.role.hasPrefix("AXMenuItem") && $0.label == "Open a folder" }) {
             SendLog.step("closed Folder menu: \(picker()?.press() ?? false)")
         }
         return false
@@ -279,34 +306,45 @@ enum DesktopSender {
         }
         let runsOnPrefix = "Runs on: "
         let picker = { controls().first { $0.role == "AXPopUpButton" && $0.label.hasPrefix(runsOnPrefix) } }
-        let showsWorktree = { picker().map { $0.label.dropFirst(runsOnPrefix.count) == "Worktree" } }
         guard let shown = picker()?.label else {
             if wanted { throw SendError.worktreeNotSet }
             return SendLog.step("no Worktree option; not needed")
         }
         SendLog.step("\"\(shown)\", want Worktree \(wanted ? "on" : "off")")
-        if showsWorktree() == wanted { return }
-        SendLog.step("opened Runs on menu: \(picker()?.press() ?? false)")
+        if wanted && shown == runsOnPrefix + "Worktree" { return }
         let items = { root.nodes(kAXWindowsAttribute).flatMap { $0.descendants() }.filter { $0.role.hasPrefix("AXMenuItem") } }
         let worktreeItem = { items().first { $0.string(kAXTitleAttribute) == "Worktree" } }
-        let item = await poll(timeout: .seconds(2), worktreeItem)
-        SendLog.step("Runs on menu items: \(items().map(\.label))")
-        if let item {
-            SendLog.step("pressed \"Worktree\" in the Runs on menu: \(item.press())")
-            let done = await poll(timeout: .seconds(2)) {
-                (showsWorktree() == wanted || worktreeItem()?.number(kAXValueAttribute).map { ($0 == 1) == wanted } == true) ? true : nil
-            }
-            if worktreeItem() != nil {
-                SendLog.step("closed Runs on menu: \(picker()?.press() ?? false)")
-                _ = await poll(timeout: .seconds(1)) { worktreeItem() == nil ? true : nil }
-            }
-            if done != nil, await poll(timeout: .seconds(2), { showsWorktree() == wanted ? true : nil }) != nil {
-                return SendLog.step("Runs on now shows \"\(picker()?.label ?? "")\"")
-            }
-            SendLog.step("Runs on shows \"\(picker()?.label ?? "")\" after pressing Worktree")
-        } else if !items().isEmpty {
+        let isOn = { worktreeItem()?.number(kAXValueAttribute).map { $0 == 1 } }
+        let closeMenu = {
+            guard worktreeItem() != nil else { return }
             SendLog.step("closed Runs on menu: \(picker()?.press() ?? false)")
+            _ = await poll(timeout: .seconds(1)) { worktreeItem() == nil ? true : nil }
         }
+        let openMenu = {
+            guard worktreeItem() == nil else { return }
+            SendLog.step("opened Runs on menu: \(picker()?.press() ?? false)")
+            _ = await poll(timeout: .seconds(2), worktreeItem)
+        }
+        await openMenu()
+        SendLog.step("Runs on menu items: \(items().map(\.label))")
+        guard let item = worktreeItem(), let current = isOn() else {
+            await closeMenu()
+            if wanted { throw SendError.worktreeNotSet }
+            return SendLog.step("no Worktree item; not needed")
+        }
+        SendLog.step("Worktree item is \(current ? "on" : "off")")
+        if current != wanted {
+            SendLog.step("pressed \"Worktree\" in the Runs on menu: \(item.press())")
+            if await poll(timeout: .seconds(1), { isOn() == wanted ? true : nil }) == nil {
+                await openMenu()
+            }
+        }
+        let confirmed = await poll(timeout: .seconds(2)) { isOn() == wanted ? true : nil } != nil
+        await closeMenu()
+        if confirmed {
+            return SendLog.step("Worktree is \(wanted ? "on" : "off"); Runs on shows \"\(picker()?.label ?? "")\"")
+        }
+        SendLog.step("Worktree item still \(isOn().map { $0 ? "on" : "off" } ?? "unknown")")
         throw SendError.worktreeNotSet
     }
 
@@ -352,6 +390,71 @@ enum DesktopSender {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
               let version = Bundle(url: url)?.infoDictionary?["CFBundleShortVersionString"] as? String else { return "?" }
         return version
+    }
+
+    /// claudesnap://probe opens a new session and writes each new-session menu's
+    /// accessibility tree next to the send log, to see what a Claude update changed.
+    static func probeMenus(_ query: [String: String] = [:]) async {
+        let dir = SendLog.fileURL.deletingLastPathComponent()
+        SendLog.step("──── probe: Claude Desktop \(claudeVersion())")
+        guard AXIsProcessTrusted(), let (_, page) = try? await openNewSession() else {
+            return SendLog.step("probe: no new session")
+        }
+        let root = root()
+        let controls = { page.descendants() }
+        if query["env"] != nil || query["folder"] != nil {
+            let env = query["env"] ?? query["folder"] ?? ""
+            do {
+                if let folder = query["folder"] {
+                    try await chooseFolder(folder, home: NSHomeDirectory(), root: root, controls: controls)
+                } else {
+                    try await chooseEnvironment(env, controls: controls)
+                }
+                if let worktree = query["worktree"] { try await setWorktree(worktree == "1", root: root, controls: controls) }
+                SendLog.step("probe: set env=\(env) worktree=\(query["worktree"] ?? "-")")
+                try? await Task.sleep(for: .milliseconds(500))
+                if let runsOn = controls().first(where: { $0.role == "AXPopUpButton" && $0.label.hasPrefix("Runs on: ") }) {
+                    SendLog.step("probe: reopened Runs on: \(runsOn.press())")
+                    try? await Task.sleep(for: .milliseconds(600))
+                    let item = root.nodes(kAXWindowsAttribute).flatMap { $0.descendants() }.first { $0.role.hasPrefix("AXMenuItem") && $0.string(kAXTitleAttribute) == "Worktree" }
+                    SendLog.step("probe: Worktree item value now \(item?.number(kAXValueAttribute).map(String.init) ?? "missing")")
+                    SendLog.step("probe: closed: \(runsOn.press())")
+                }
+            } catch {
+                SendLog.step("probe: FAILED \(error)")
+            }
+            SendLog.step("probe: pickers \(controls().filter { $0.role == "AXPopUpButton" }.map(\.label))")
+            dumpTree(to: dir.appendingPathComponent("probe-page.txt"))
+            return
+        }
+        dumpTree(to: dir.appendingPathComponent("probe-page.txt"))
+        for (prefix, file, submenu) in [("Environment: ", "probe-environment.txt", "Environments"), ("Runs on: ", "probe-runs-on.txt", "Other machines")] as [(String, String, String?)] {
+            let picker = { controls().first { $0.role == "AXPopUpButton" && $0.label.hasPrefix(prefix) } }
+            guard let button = picker() else {
+                SendLog.step("probe: no \(prefix) picker")
+                continue
+            }
+            SendLog.step("probe: opened \(button.label): \(button.press())")
+            try? await Task.sleep(for: .milliseconds(800))
+            dumpTree(to: dir.appendingPathComponent(file))
+            let items = { root.nodes(kAXWindowsAttribute).flatMap { $0.descendants() }.filter { $0.role.hasPrefix("AXMenuItem") || $0.role == "AXButton" && $0.label.isEmpty == false } }
+            SendLog.step("probe: \(prefix) items \(items().filter { $0.role.hasPrefix("AXMenuItem") }.map(\.label))")
+            if let submenu, let item = items().first(where: { $0.string(kAXTitleAttribute) == submenu }) {
+                SendLog.step("probe: pressed \(submenu): \(item.press())")
+                try? await Task.sleep(for: .milliseconds(800))
+                dumpTree(to: dir.appendingPathComponent("probe-\(submenu.lowercased().replacingOccurrences(of: " ", with: "-")).txt"))
+                SendLog.step("probe: after \(submenu) items \(items().filter { $0.role.hasPrefix("AXMenuItem") }.map(\.label))")
+            }
+            if let source = CGEventSource(stateID: .combinedSessionState), let app = runningClaude() {
+                for keyDown in [true, false] { CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: keyDown)?.postToPid(app.processIdentifier) }
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+            if items().contains(where: { $0.role.hasPrefix("AXMenuItem") && $0.string(kAXTitleAttribute) != nil && picker() != nil }) {
+                SendLog.step("probe: closed with picker press: \(picker()?.press() ?? false)")
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        SendLog.step("probe: done")
     }
 
     private static func dumpTree(to url: URL) {
