@@ -288,20 +288,23 @@ enum DesktopSender {
         if showsWorktree() == wanted { return }
         SendLog.step("opened Runs on menu: \(picker()?.press() ?? false)")
         let items = { root.nodes(kAXWindowsAttribute).flatMap { $0.descendants() }.filter { $0.role.hasPrefix("AXMenuItem") } }
-        let names = { (item: AXNode) in [item.string(kAXTitleAttribute), item.string(kAXDescriptionAttribute)].compactMap { $0 } }
-        let isWorktree = { (item: AXNode) in names(item).contains { $0.hasPrefix("Worktree") } }
-        let isCloud = { (item: AXNode) in names(item).contains { $0.localizedCaseInsensitiveContains("cloud") } }
-        let target = await poll(timeout: .seconds(2)) {
-            items().first { wanted ? isWorktree($0) : !isWorktree($0) && !isCloud($0) }
-        }
+        let worktreeItem = { items().first { $0.string(kAXTitleAttribute) == "Worktree" } }
+        let item = await poll(timeout: .seconds(2), worktreeItem)
         SendLog.step("Runs on menu items: \(items().map(\.label))")
-        if let target {
-            SendLog.step("pressed \"\(target.label)\" in the Runs on menu: \(target.press())")
-            if await poll(timeout: .seconds(2), { showsWorktree() == wanted ? true : nil }) != nil {
+        if let item {
+            SendLog.step("pressed \"Worktree\" in the Runs on menu: \(item.press())")
+            let done = await poll(timeout: .seconds(2)) {
+                (showsWorktree() == wanted || worktreeItem()?.number(kAXValueAttribute).map { ($0 == 1) == wanted } == true) ? true : nil
+            }
+            if worktreeItem() != nil {
+                SendLog.step("closed Runs on menu: \(picker()?.press() ?? false)")
+                _ = await poll(timeout: .seconds(1)) { worktreeItem() == nil ? true : nil }
+            }
+            if done != nil, await poll(timeout: .seconds(2), { showsWorktree() == wanted ? true : nil }) != nil {
                 return SendLog.step("Runs on now shows \"\(picker()?.label ?? "")\"")
             }
-        }
-        if !items().isEmpty {
+            SendLog.step("Runs on shows \"\(picker()?.label ?? "")\" after pressing Worktree")
+        } else if !items().isEmpty {
             SendLog.step("closed Runs on menu: \(picker()?.press() ?? false)")
         }
         throw SendError.worktreeNotSet
