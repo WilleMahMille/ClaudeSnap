@@ -97,8 +97,9 @@ public enum DesktopFolder {
     /// Whether the folder picker's label ("Folder: ~/code/repo") shows `folder`.
     public static func pickerShows(_ label: String, folder: String, home: String) -> Bool {
         guard label.hasPrefix(pickerPrefix) else { return false }
-        let shown = PathExpansion.expand(String(label.dropFirst(pickerPrefix.count)), home: home)
-        return normalized(shown) == normalized(folder)
+        let raw = String(label.dropFirst(pickerPrefix.count))
+        if raw == recentName(for: folder) { return true }
+        return normalized(PathExpansion.expand(raw, home: home)) == normalized(folder)
     }
 
     /// How the folder is named in the Code tab's "Recent folders" list.
