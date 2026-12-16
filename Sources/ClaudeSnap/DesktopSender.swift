@@ -60,7 +60,7 @@ enum DesktopSender {
             } else {
                 try await chooseFolder(launch.folder, home: home, root: root(), controls: controls)
             }
-            try await setWorktree(launch.useWorktree, controls: controls)
+            try await setWorktree(launch.useWorktree, root: root(), controls: controls)
             try await submit(launch.prompt, in: field)
             SendLog.step("sent; frontmost app: \(SendLog.frontmost())")
         } catch {
@@ -267,18 +267,44 @@ enum DesktopSender {
         return false
     }
 
-    private static func setWorktree(_ wanted: Bool, controls: @escaping () -> [AXNode]) async throws {
+    private static func setWorktree(_ wanted: Bool, root: AXNode, controls: @escaping () -> [AXNode]) async throws {
         let checkbox = { controls().first { $0.role == "AXCheckBox" && $0.label == "Worktree" } }
-        guard let box = checkbox(), let current = box.number(kAXValueAttribute) else {
+        if let box = checkbox(), let current = box.number(kAXValueAttribute) {
+            SendLog.step("Worktree is \(current == 1 ? "on" : "off"), want \(wanted ? "on" : "off")")
+            if (current == 1) == wanted { return }
+            box.press()
+            let done = await poll(timeout: .seconds(1)) { checkbox()?.number(kAXValueAttribute).map { ($0 == 1) == wanted } == true ? true : nil }
+            guard done != nil else { throw SendError.worktreeNotSet }
+            return SendLog.step("Worktree switched \(wanted ? "on" : "off")")
+        }
+        let runsOnPrefix = "Runs on: "
+        let picker = { controls().first { $0.role == "AXPopUpButton" && $0.label.hasPrefix(runsOnPrefix) } }
+        let showsWorktree = { picker().map { $0.label.dropFirst(runsOnPrefix.count) == "Worktree" } }
+        guard let shown = picker()?.label else {
             if wanted { throw SendError.worktreeNotSet }
             return SendLog.step("no Worktree option; not needed")
         }
-        SendLog.step("Worktree is \(current == 1 ? "on" : "off"), want \(wanted ? "on" : "off")")
-        if (current == 1) == wanted { return }
-        box.press()
-        let done = await poll(timeout: .seconds(1)) { checkbox()?.number(kAXValueAttribute).map { ($0 == 1) == wanted } == true ? true : nil }
-        guard done != nil else { throw SendError.worktreeNotSet }
-        SendLog.step("Worktree switched \(wanted ? "on" : "off")")
+        SendLog.step("\"\(shown)\", want Worktree \(wanted ? "on" : "off")")
+        if showsWorktree() == wanted { return }
+        SendLog.step("opened Runs on menu: \(picker()?.press() ?? false)")
+        let items = { root.nodes(kAXWindowsAttribute).flatMap { $0.descendants() }.filter { $0.role.hasPrefix("AXMenuItem") } }
+        let names = { (item: AXNode) in [item.string(kAXTitleAttribute), item.string(kAXDescriptionAttribute)].compactMap { $0 } }
+        let isWorktree = { (item: AXNode) in names(item).contains { $0.hasPrefix("Worktree") } }
+        let isCloud = { (item: AXNode) in names(item).contains { $0.localizedCaseInsensitiveContains("cloud") } }
+        let target = await poll(timeout: .seconds(2)) {
+            items().first { wanted ? isWorktree($0) : !isWorktree($0) && !isCloud($0) }
+        }
+        SendLog.step("Runs on menu items: \(items().map(\.label))")
+        if let target {
+            SendLog.step("pressed \"\(target.label)\" in the Runs on menu: \(target.press())")
+            if await poll(timeout: .seconds(2), { showsWorktree() == wanted ? true : nil }) != nil {
+                return SendLog.step("Runs on now shows \"\(picker()?.label ?? "")\"")
+            }
+        }
+        if !items().isEmpty {
+            SendLog.step("closed Runs on menu: \(picker()?.press() ?? false)")
+        }
+        throw SendError.worktreeNotSet
     }
 
     private static func submit(_ prompt: String, in field: AXNode) async throws {
