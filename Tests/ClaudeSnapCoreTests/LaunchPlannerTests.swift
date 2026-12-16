@@ -192,6 +192,8 @@ struct LaunchPlannerTests {
         #expect(DesktopFolder.pickerShows("Folder: /Users/me/code/repo/", folder: "/Users/me/code/repo", home: home))
         #expect(DesktopFolder.pickerShows("Folder: ~/code/repo2", folder: "/Users/me/code/repo", home: home) == false)
         #expect(DesktopFolder.pickerShows("Model: Opus", folder: "/Users/me/code/repo", home: home) == false)
+        #expect(DesktopFolder.pickerShows("Folder: repo", folder: "/Users/me/code/repo", home: home))
+        #expect(DesktopFolder.pickerShows("Folder: repo2", folder: "/Users/me/code/repo", home: home) == false)
         #expect(DesktopFolder.recentName(for: "/Users/me/code/repo") == "repo")
     }
 
