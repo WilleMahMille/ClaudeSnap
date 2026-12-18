@@ -200,7 +200,7 @@ enum DesktopSender {
                     || DesktopEnvironmentName.shownInPicker($0.label, among: names) == name
             }
         }
-        let picker = { picker(in: controls()) }
+        let picker = { Self.picker(in: controls()) }
         let pickerLabel = { picker()?.label ?? "no folder picker" }
         SendLog.step("folder picker shows \"\(pickerLabel())\"")
         if showsTarget() { return }
@@ -218,7 +218,7 @@ enum DesktopSender {
 
     private static func chooseEnvironment(_ name: String, controls: @escaping () -> [AXNode]) async throws {
         let names = knownEnvironmentNames(plus: name)
-        let picker = { picker(in: controls()) }
+        let picker = { Self.picker(in: controls()) }
         let showsTarget = { picker().flatMap { DesktopEnvironmentName.shownInPicker($0.label, among: names) } == name }
         SendLog.step("environment picker shows \"\(picker()?.label ?? "no environment picker")\"")
         if showsTarget() { return }

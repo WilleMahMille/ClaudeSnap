@@ -13,6 +13,14 @@ final class ComposerTextView: NSTextView {
     /// A thumbnail key (nil for any other key or a click in the text), and
     /// whether the caret is on the first line. Returns whether it was used.
     var onThumbnailKey: (ThumbnailKey?, Bool) -> Bool = { _, _ in false }
+    /// Called when the width changes, since that re-wraps the text.
+    var onWidthChange: () -> Void = {}
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        if widthChanged { onWidthChange() }
+    }
 
     override func mouseDown(with event: NSEvent) {
         _ = onThumbnailKey(nil, false)
@@ -124,7 +132,26 @@ struct ComposerTextEditor: NSViewRepresentable {
     var onThumbnailKey: (ThumbnailKey?, Bool) -> Bool = { _, _ in false }
     var onMenuKey: (KeyInput, KeyModifiers) -> Bool = { _, _ in false }
 
+    static let font = NSFont.systemFont(ofSize: 15)
+    static let inset = NSSize(width: 0, height: 2)
+
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    /// The height `text` needs at `width`, measured the same way the field
+    /// measures itself. Lets the bar open at the draft's full height.
+    static func fittingHeight(of text: String, width: CGFloat) -> CGFloat {
+        let storage = NSTextStorage(string: text, attributes: [.font: font])
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: width - inset.width * 2, height: .greatestFiniteMagnitude))
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        return height(of: layout.usedRect(for: container))
+    }
+
+    static func height(of usedRect: NSRect) -> CGFloat {
+        ceil(usedRect.height + inset.height * 2)
+    }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSTextView.scrollableTextView()
@@ -144,11 +171,11 @@ struct ComposerTextEditor: NSViewRepresentable {
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        textView.font = .systemFont(ofSize: 15)
+        textView.font = Self.font
         textView.textColor = Theme.textNS
         textView.insertionPointColor = Theme.accentNS
         textView.selectedTextAttributes = [.backgroundColor: Theme.accentNS.withAlphaComponent(0.3)]
-        textView.textContainerInset = NSSize(width: 0, height: 2)
+        textView.textContainerInset = Self.inset
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isVerticallyResizable = true
@@ -159,6 +186,12 @@ struct ComposerTextEditor: NSViewRepresentable {
         textView.onKeyAction = onKeyAction
         textView.onThumbnailKey = onThumbnailKey
         textView.onMenuKey = onMenuKey
+        // Re-measure once the field has its real width: before that it is
+        // 0 wide and outside the window, and its measurement is meaningless.
+        textView.onWidthChange = { [weak coordinator = context.coordinator, weak textView] in
+            guard let coordinator, let textView else { return }
+            coordinator.measure(textView)
+        }
         textView.string = text
         scrollView.documentView = textView
         return scrollView
@@ -187,9 +220,11 @@ struct ComposerTextEditor: NSViewRepresentable {
         }
 
         func measure(_ textView: NSTextView) {
-            guard let container = textView.textContainer, let layout = textView.layoutManager else { return }
+            guard textView.frame.width > 0, let container = textView.textContainer,
+                  let layout = textView.layoutManager else { return }
             layout.ensureLayout(for: container)
-            let height = ceil(layout.usedRect(for: container).height + textView.textContainerInset.height * 2)
+            let height = ComposerTextEditor.height(of: layout.usedRect(for: container))
+            Log.timing.debug("editor measure: width \(textView.frame.width, privacy: .public) height \(height, privacy: .public) was \(self.parent.contentHeight, privacy: .public)")
             if abs(height - parent.contentHeight) > 0.5 {
                 // Defer: SwiftUI state must not change during a view update.
                 Task { @MainActor in self.parent.contentHeight = height }

@@ -147,6 +147,16 @@ final class ComposerPanel: NSPanel {
         makeFirstResponder(editor)
     }
 
+    /// For the self-test: the height the text needs and the height shown.
+    var editorHeights: (needed: CGFloat, shown: CGFloat)? {
+        guard let editor = contentView.flatMap(Self.findEditor(in:)),
+              let container = editor.textContainer, let layout = editor.layoutManager,
+              let scroll = editor.enclosingScrollView else { return nil }
+        layout.ensureLayout(for: container)
+        let needed = ceil(layout.usedRect(for: container).height + editor.textContainerInset.height * 2)
+        return (needed, scroll.frame.height)
+    }
+
     private static func findEditor(in view: NSView) -> ComposerTextView? {
         if let editor = view as? ComposerTextView { return editor }
         for subview in view.subviews {
