@@ -75,6 +75,7 @@ Show Snaps Folder).
 
 - [ ] Type something and add a screenshot, then press **Esc**. **⌘⇧Space** brings back the same text, thumbnails and toggles.
 - [ ] Pressing **⌘⇧Space** while the composer is open closes it, and the draft is kept.
+- [ ] Type text that runs over several lines, both by wrapping and with **⌘↩**, then close and reopen a few times. The field opens showing every line (up to its maximum height) from the first frame, with no scrolling or hovering needed and no one-line flash.
 
 ## 5. Sending
 

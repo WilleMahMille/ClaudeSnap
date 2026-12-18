@@ -89,4 +89,51 @@ enum CaptureSelfTest {
         }
         session.simulate(.selectionFinished(anchor: start, rect: CGRect(origin: start, size: size)))
     }
+
+    /// claudesnap://selftest/reopen?cycles=N&lines=L types L lines into the
+    /// field, then closes and reopens the composer N times, logging the
+    /// height the text needs against the height shown after each reopen.
+    /// `toggle` presses the hotkey; `current` is the open session, if any.
+    static func runReopen(
+        url: URL, current: @escaping @MainActor () -> SnapSession?, toggle: @escaping @MainActor () -> Void
+    ) {
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String, _ fallback: Int) -> Int {
+            query.first { $0.name == name }?.value.flatMap(Int.init) ?? fallback
+        }
+        let cycles = min(20, max(1, value("cycles", 5)))
+        let lines = min(12, max(1, value("lines", 3)))
+        let wrap = value("wrap", 0) == 1
+        let text = wrap
+            ? String(repeating: "A long line of text that wraps in the field. ", count: lines * 2)
+            : (1...lines).map { "Line \($0) of the prompt" }.joined(separator: "\n")
+        Task {
+            if current() == nil { toggle() }
+            try? await Task.sleep(for: pause)
+            current()?.simulateText(text)
+            try? await Task.sleep(for: pause)
+            probe(current(), label: "typed")
+            for cycle in 1...cycles {
+                if current() != nil { toggle() }  // closes, keeping the draft
+                try? await Task.sleep(for: .milliseconds(400))
+                if current() == nil { toggle() }  // opens with the draft
+                var elapsed = 0
+                for delay in [0, 16, 50, 150, 400, 900] {
+                    try? await Task.sleep(for: .milliseconds(delay - elapsed))
+                    elapsed = delay
+                    probe(current(), label: "reopen \(cycle) +\(delay)ms")
+                }
+            }
+            Log.timing.info("reopen: done")
+        }
+    }
+
+    private static func probe(_ session: SnapSession?, label: String) {
+        guard let heights = session?.editorHeights else {
+            Log.timing.info("reopen: \(label, privacy: .public) no editor")
+            return
+        }
+        let ok = heights.shown + 0.5 >= min(heights.needed, 180)
+        Log.timing.info("reopen: \(label, privacy: .public) needed \(heights.needed, privacy: .public) shown \(heights.shown, privacy: .public) \(ok ? "ok" : "CLIPPED", privacy: .public)")
+    }
 }

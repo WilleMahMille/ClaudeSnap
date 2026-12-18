@@ -39,6 +39,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first(where: { $0.scheme == "claudesnap" }) else { return }
         if url.host == "selftest", CaptureSelfTest.isEnabled {
+            if url.path == "/reopen" {
+                CaptureSelfTest.runReopen(url: url, current: { [weak self] in self?.session }) { [weak self] in
+                    self?.startSnap()
+                }
+                return
+            }
             if session == nil { startSnap() }
             if let session { CaptureSelfTest.run(on: session, url: url) }
             return

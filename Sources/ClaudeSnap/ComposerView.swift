@@ -8,8 +8,17 @@ struct ComposerView: View {
     static let growAnimation = Animation.spring(duration: 0.35, bounce: 0.15)
 
     @ObservedObject var model: ComposerModel
-    @State private var editorHeight: CGFloat = ComposerView.lineHeight
+    @State private var editorHeight: CGFloat
     @State private var clearHovered = false
+
+    /// A reopened draft starts at its full height, not one line: the field
+    /// can only measure itself once it is laid out, a frame later.
+    init(model: ComposerModel) {
+        self.model = model
+        _editorHeight = State(
+            initialValue: ComposerTextEditor.fittingHeight(of: model.state.text, width: Self.contentWidth)
+        )
+    }
 
     static let width: CGFloat = 620
     private static let lineHeight: CGFloat = 22

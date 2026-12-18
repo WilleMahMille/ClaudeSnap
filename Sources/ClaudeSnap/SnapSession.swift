@@ -188,6 +188,14 @@ final class SnapSession {
     /// For the self-test's recorder.
     var composerWindowNumber: Int? { panel?.windowNumber }
 
+    /// For the self-test: the text field's needed and shown heights.
+    var editorHeights: (needed: CGFloat, shown: CGFloat)? { panel?.editorHeights }
+
+    /// For the self-test: the same as typing `text` into the field.
+    func simulateText(_ text: String) {
+        model.setText(text)
+    }
+
     /// For the self-test: the same state change as clicking a chip.
     func simulateToggle(worktree: Bool) {
         model.update { worktree ? $0.togglingWorktree() : $0.togglingCreatePR() }
