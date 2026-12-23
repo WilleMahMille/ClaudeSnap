@@ -85,6 +85,23 @@ struct DesktopFoldersTests {
         #expect(DesktopPresets.environments(presetsJSON: Data("nope".utf8), sshConfigsJSON: nil).isEmpty)
     }
 
+    @Test("Reads an environment's saved Worktree choice, unless it is missing or ambiguous")
+    func savedWorktree() {
+        let presets = Data(#"""
+        {"byAccount":{"a":{"presets":[
+          {"name":"on","settings":{"worktree":true}},
+          {"name":"off","settings":{"worktree":false}},
+          {"name":"unset","settings":{}},
+          {"name":"both","settings":{"worktree":true}}
+        ]},"b":{"presets":[{"name":"both","settings":{"worktree":false}}]}}}
+        """#.utf8)
+        #expect(DesktopPresets.savedWorktree(for: "on", presetsJSON: presets) == true)
+        #expect(DesktopPresets.savedWorktree(for: "off", presetsJSON: presets) == false)
+        for name in ["unset", "both", "missing"] {
+            #expect(DesktopPresets.savedWorktree(for: name, presetsJSON: presets) == nil)
+        }
+    }
+
     @Test("Folders with the same name get their parent folder added")
     func disambiguates() {
         let merged = DesktopFolders.environments(configured: [], detected: ["/a/web", "/b/web", "/c/api"], home: home)
