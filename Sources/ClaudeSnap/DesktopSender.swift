@@ -67,7 +67,7 @@ enum DesktopSender {
                 try await chooseFolder(launch.folder, home: home, root: root(), controls: controls)
             }
             try await setWorktree(launch.useWorktree, environment: launch.claudeEnvironment, root: root(), controls: controls)
-            guard let (field, _) = await poll(timeout: .seconds(2), { newSessionPrompt(in: root()) }) else {
+            guard let field = await poll(timeout: .seconds(2), { controls().first { isPromptField($0) && !hasText($0) } }) else {
                 throw SendError.newSessionNotReady
             }
             try await submit(launch.prompt, in: field)
@@ -376,6 +376,11 @@ enum DesktopSender {
 
     private static func saveWorktree(_ wanted: Bool, for environment: String, root: AXNode, picker: () -> AXNode?) async -> Bool {
         let nodes = { root.nodes(kAXWindowsAttribute).flatMap { $0.descendants() } }
+        let dialog = { nodes().first { $0.role == "AXGroup" && $0.label == "Edit environment" } }
+        guard dialog() == nil else {
+            SendLog.step("environment settings are already open; left them alone")
+            return false
+        }
         let settingsButton = { nodes().first { $0.role == "AXButton" && $0.label == "\(environment), settings" } }
         SendLog.step("opened Environment menu: \(picker()?.press() ?? false)")
         let submenu = await poll(timeout: .seconds(2)) {
@@ -387,7 +392,6 @@ enum DesktopSender {
             return false
         }
         SendLog.step("opened \(environment)'s settings: \(button.press())")
-        let dialog = { nodes().first { $0.role == "AXGroup" && $0.label == "Edit environment" } }
         let inDialog = { (role: String, matches: (AXNode) -> Bool) in
             (dialog()?.descendants() ?? []).filter { $0.role == role && matches($0) }
         }
@@ -478,6 +482,7 @@ enum DesktopSender {
                 }
                 if let worktree = query["worktree"] { try await setWorktree(worktree == "1", environment: query["env"], root: root, controls: controls) }
                 SendLog.step("probe: set env=\(env) worktree=\(query["worktree"] ?? "-")")
+                SendLog.step("probe: prompt still on the page: \(controls().contains { isPromptField($0) && !hasText($0) })")
             } catch {
                 SendLog.step("probe: FAILED \(error)")
             }
