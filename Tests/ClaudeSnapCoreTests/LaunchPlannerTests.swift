@@ -195,6 +195,8 @@ struct LaunchPlannerTests {
         #expect(DesktopFolder.pickerShows("Folder: repo", folder: "/Users/me/code/repo", home: home))
         #expect(DesktopFolder.pickerShows("Folder: repo2", folder: "/Users/me/code/repo", home: home) == false)
         #expect(DesktopFolder.recentName(for: "/Users/me/code/repo") == "repo")
+        #expect(DesktopFolder.sharesName("/a/web", with: ["/a/web/", "/b/web"]))
+        #expect(DesktopFolder.sharesName("/a/web", with: ["/a/web/", "/b/api"]) == false)
     }
 
     @Test("Refuses to plan an empty request")

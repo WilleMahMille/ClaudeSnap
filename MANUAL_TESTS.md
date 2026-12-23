@@ -84,6 +84,7 @@ Have Claude Desktop running but work in another app (for example a browser).
 - [ ] **Return** closes the composer **immediately**; the send then finishes in the background. Claude Desktop does **not** come to the front and the app you were in keeps focus the whole time (menu bar name never changes, no flicker).
 - [ ] In Claude Desktop's Code tab there is a new session in the environment's folder, with your prompt sent and the screenshot paths in it, and Claude has looked at the screenshots.
 - [ ] **⌘T** on: the session runs in a new worktree. Off: it runs in the folder itself.
+- [ ] For an SSH environment, a send goes through when **⌘T** matches the Worktree choice in its Claude Desktop settings. When they differ, nothing is sent and the bar says which way the setting is.
 - [ ] **⌘P** on: the prompt ends with the instruction to commit on a new branch, push and open a pull request (check `prompt.txt` in a dry run). Off: no such line. The choice is remembered for the next snap.
 - [ ] **⌘E** to another folder: the session starts in that folder, including folders that are only in Claude Desktop's Folder menu (not the three on its new-session screen).
 - [ ] After using a new folder in Claude Desktop, reopening the composer lists it.

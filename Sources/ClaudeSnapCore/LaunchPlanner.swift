@@ -107,6 +107,10 @@ public enum DesktopFolder {
         URL(fileURLWithPath: folder).lastPathComponent
     }
 
+    public static func sharesName(_ folder: String, with folders: [String]) -> Bool {
+        folders.contains { normalized($0) != normalized(folder) && recentName(for: $0) == recentName(for: folder) }
+    }
+
     private static func normalized(_ path: String) -> String {
         path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
