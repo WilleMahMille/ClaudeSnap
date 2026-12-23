@@ -17,6 +17,7 @@ enum DesktopSender {
         case newSessionNotReady
         case newSessionHasText
         case folderUnavailable(String)
+        case folderNameShared(String)
         case environmentUnavailable(String)
         case worktreeNotSet
         case environmentWorktreeDiffers(String, isOn: Bool)
@@ -35,6 +36,8 @@ enum DesktopSender {
                 return "Claude Desktop's new-session box already has text in it. Send or clear it there, then send again."
             case .folderUnavailable(let folder):
                 return "Couldn't choose \(folder) in Claude Desktop's Folder menu. Start one session in it from Claude Desktop, then send again."
+            case .folderNameShared(let folder):
+                return "Several folders are called \(DesktopFolder.recentName(for: folder)), and Claude Desktop shows only the name. Save \(folder) as an environment there, then pick that environment here."
             case .environmentUnavailable(let name):
                 return "Couldn't choose the environment \(name) in Claude Desktop. Start one session in it from Claude Desktop, then send again."
             case .worktreeNotSet:
@@ -196,6 +199,9 @@ enum DesktopSender {
 
     private static func chooseFolder(_ folder: String, home: String, root: AXNode, controls: @escaping () -> [AXNode]) async throws {
         let name = DesktopFolder.recentName(for: folder)
+        if DesktopFolder.sharesName(folder, with: DesktopFolderScanner.recentFolders()) {
+            throw SendError.folderNameShared(folder)
+        }
         let names = knownEnvironmentNames(plus: name)
         let showsTarget = {
             controls().contains {
@@ -310,8 +316,6 @@ enum DesktopSender {
         let runsOnPrefix = "Runs on: "
         let picker = { controls().first { $0.role == "AXPopUpButton" && $0.label.hasPrefix(runsOnPrefix) } }
         guard let shown = await poll(timeout: .seconds(1), { picker()?.label }) else {
-            // Claude Desktop 19.39 shows no Runs on menu for SSH environments:
-            // they start with the Worktree choice saved in their settings.
             if let environment, let saved = DesktopFolderScanner.savedWorktree(for: environment) {
                 SendLog.step("no Runs on menu; \(environment) is saved with Worktree \(saved ? "on" : "off"), want \(wanted ? "on" : "off")")
                 guard saved == wanted else { throw SendError.environmentWorktreeDiffers(environment, isOn: saved) }
@@ -339,7 +343,7 @@ enum DesktopSender {
         SendLog.step("Runs on menu items: \(items().map(\.label))")
         guard let item = worktreeItem(), let current = isOn() else {
             await closeMenu()
-            if wanted { throw SendError.worktreeNotSet }
+            if wanted || shown == runsOnPrefix + "Worktree" { throw SendError.worktreeNotSet }
             return SendLog.step("no Worktree item; not needed")
         }
         SendLog.step("Worktree item is \(current ? "on" : "off")")
@@ -422,14 +426,6 @@ enum DesktopSender {
                 }
                 if let worktree = query["worktree"] { try await setWorktree(worktree == "1", environment: query["env"], root: root, controls: controls) }
                 SendLog.step("probe: set env=\(env) worktree=\(query["worktree"] ?? "-")")
-                try? await Task.sleep(for: .milliseconds(500))
-                if let runsOn = controls().first(where: { $0.role == "AXPopUpButton" && $0.label.hasPrefix("Runs on: ") }) {
-                    SendLog.step("probe: reopened Runs on: \(runsOn.press())")
-                    try? await Task.sleep(for: .milliseconds(600))
-                    let item = root.nodes(kAXWindowsAttribute).flatMap { $0.descendants() }.first { $0.role.hasPrefix("AXMenuItem") && $0.string(kAXTitleAttribute) == "Worktree" }
-                    SendLog.step("probe: Worktree item value now \(item?.number(kAXValueAttribute).map(String.init) ?? "missing")")
-                    SendLog.step("probe: closed: \(runsOn.press())")
-                }
             } catch {
                 SendLog.step("probe: FAILED \(error)")
             }

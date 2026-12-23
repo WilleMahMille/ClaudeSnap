@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let session { CaptureSelfTest.run(on: session, url: url) }
             return
         }
-        if url.host == "probe" {
+        if url.host == "probe", CaptureSelfTest.isEnabled {
             let query = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { $1 }
             Task { await DesktopSender.probeMenus(query) }
             return
