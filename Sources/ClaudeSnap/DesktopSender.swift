@@ -43,7 +43,7 @@ enum DesktopSender {
             case .worktreeNotSet:
                 return "Couldn't set the Worktree option in Claude Desktop."
             case .environmentWorktreeDiffers(let name, let isOn):
-                return "Worktree is \(isOn ? "on" : "off") for \(name) in Claude Desktop. Change it there (Environment › Environments › \(name) settings) or press ⌘T here, then send again."
+                return "Worktree is \(isOn ? "on" : "off") for \(name) in Claude Desktop, and ClaudeSnap couldn't change it. Change it there (Environment › Environments › \(name) settings) or press ⌘T here, then send again."
             case .textNotAccepted:
                 return "Claude Desktop didn't accept the prompt text."
             case .notSent:
@@ -59,7 +59,7 @@ enum DesktopSender {
         SendLog.step("Claude Desktop \(claudeVersion()): folder=\(launch.folder) environment=\(launch.claudeEnvironment ?? "none") worktree=\(launch.useWorktree) prompt=\(launch.prompt.count) chars")
         guard AXIsProcessTrusted() else { throw SendError.noAccessibility }
         do {
-            let (field, page) = try await openNewSession()
+            let (_, page) = try await openNewSession()
             let controls = { page.descendants() }
             if let name = launch.claudeEnvironment {
                 try await chooseEnvironment(name, controls: controls)
@@ -67,6 +67,9 @@ enum DesktopSender {
                 try await chooseFolder(launch.folder, home: home, root: root(), controls: controls)
             }
             try await setWorktree(launch.useWorktree, environment: launch.claudeEnvironment, root: root(), controls: controls)
+            guard let (field, _) = await poll(timeout: .seconds(2), { newSessionPrompt(in: root()) }) else {
+                throw SendError.newSessionNotReady
+            }
             try await submit(launch.prompt, in: field)
             SendLog.step("sent; frontmost app: \(SendLog.frontmost())")
         } catch {
@@ -318,7 +321,16 @@ enum DesktopSender {
         guard let shown = await poll(timeout: .seconds(1), { picker()?.label }) else {
             if let environment, let saved = DesktopFolderScanner.savedWorktree(for: environment) {
                 SendLog.step("no Runs on menu; \(environment) is saved with Worktree \(saved ? "on" : "off"), want \(wanted ? "on" : "off")")
-                guard saved == wanted else { throw SendError.environmentWorktreeDiffers(environment, isOn: saved) }
+                if saved == wanted { return }
+                let environmentPicker = { Self.picker(in: controls()) }
+                let names = knownEnvironmentNames(plus: environment)
+                let showsTarget = { environmentPicker().flatMap { DesktopEnvironmentName.shownInPicker($0.label, among: names) } == environment }
+                guard await saveWorktree(wanted, for: environment, root: root, picker: environmentPicker) else {
+                    throw SendError.environmentWorktreeDiffers(environment, isOn: saved)
+                }
+                guard await pickFromEnvironmentsMenu(environment, among: names, root: root, picker: environmentPicker, done: showsTarget) else {
+                    throw SendError.environmentUnavailable(environment)
+                }
                 return
             }
             if wanted { throw SendError.worktreeNotSet }
@@ -360,6 +372,46 @@ enum DesktopSender {
         }
         SendLog.step("Worktree item still \(isOn().map { $0 ? "on" : "off" } ?? "unknown")")
         throw SendError.worktreeNotSet
+    }
+
+    private static func saveWorktree(_ wanted: Bool, for environment: String, root: AXNode, picker: () -> AXNode?) async -> Bool {
+        let nodes = { root.nodes(kAXWindowsAttribute).flatMap { $0.descendants() } }
+        let settingsButton = { nodes().first { $0.role == "AXButton" && $0.label == "\(environment), settings" } }
+        SendLog.step("opened Environment menu: \(picker()?.press() ?? false)")
+        let submenu = await poll(timeout: .seconds(2)) {
+            nodes().first { $0.role.hasPrefix("AXMenuItem") && $0.string(kAXTitleAttribute) == "Environments" }
+        }
+        SendLog.step("opened Environments submenu: \(submenu?.press() ?? false)")
+        guard let button = await poll(timeout: .seconds(2), settingsButton) else {
+            SendLog.step("no settings button for \"\(environment)\"; closed the menu: \(picker()?.press() ?? false)")
+            return false
+        }
+        SendLog.step("opened \(environment)'s settings: \(button.press())")
+        let dialog = { nodes().first { $0.role == "AXGroup" && $0.label == "Edit environment" } }
+        let inDialog = { (role: String, matches: (AXNode) -> Bool) in
+            (dialog()?.descendants() ?? []).filter { $0.role == role && matches($0) }
+        }
+        let boxes = { inDialog("AXCheckBox") { $0.label.hasPrefix("Worktree for ") } }
+        let press = { (title: String) in inDialog("AXButton") { $0.label == title }.first?.press() ?? false }
+        let isOn = { boxes().first?.number(kAXValueAttribute).map { $0 == 1 } }
+        _ = await poll(timeout: .seconds(5)) { boxes().first }
+        let named = !inDialog("AXTextField") { $0.label == "Name" && $0.string(kAXValueAttribute) == environment }.isEmpty
+        guard named, boxes().count == 1 else {
+            SendLog.step("settings show \(boxes().count) Worktree boxes, name matches: \(named); cancelled: \(press("Cancel"))")
+            return false
+        }
+        if isOn() != wanted { SendLog.step("pressed the Worktree box: \(boxes().first?.press() ?? false)") }
+        guard await poll(timeout: .seconds(2), { isOn() == wanted ? true : nil }) != nil else {
+            SendLog.step("the Worktree box didn't change; cancelled: \(press("Cancel"))")
+            return false
+        }
+        SendLog.step("saved the settings: \(press("Save"))")
+        let done = await poll(timeout: .seconds(5)) {
+            dialog() == nil && DesktopFolderScanner.savedWorktree(for: environment) == wanted ? true : nil
+        }
+        if dialog() != nil { SendLog.step("settings still open; cancelled: \(press("Cancel"))") }
+        SendLog.step("\(environment) is now saved with Worktree \(wanted ? "on" : "off"): \(done != nil)")
+        return done != nil
     }
 
     private static func submit(_ prompt: String, in field: AXNode) async throws {
