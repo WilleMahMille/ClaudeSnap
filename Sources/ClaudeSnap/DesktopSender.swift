@@ -19,6 +19,7 @@ enum DesktopSender {
         case folderUnavailable(String)
         case environmentUnavailable(String)
         case worktreeNotSet
+        case environmentWorktreeDiffers(String, isOn: Bool)
         case textNotAccepted
         case notSent
 
@@ -38,6 +39,8 @@ enum DesktopSender {
                 return "Couldn't choose the environment \(name) in Claude Desktop. Start one session in it from Claude Desktop, then send again."
             case .worktreeNotSet:
                 return "Couldn't set the Worktree option in Claude Desktop."
+            case .environmentWorktreeDiffers(let name, let isOn):
+                return "Worktree is \(isOn ? "on" : "off") for \(name) in Claude Desktop. Change it there (Environment › Environments › \(name) settings) or press ⌘T here, then send again."
             case .textNotAccepted:
                 return "Claude Desktop didn't accept the prompt text."
             case .notSent:
@@ -60,7 +63,7 @@ enum DesktopSender {
             } else {
                 try await chooseFolder(launch.folder, home: home, root: root(), controls: controls)
             }
-            try await setWorktree(launch.useWorktree, root: root(), controls: controls)
+            try await setWorktree(launch.useWorktree, environment: launch.claudeEnvironment, root: root(), controls: controls)
             try await submit(launch.prompt, in: field)
             SendLog.step("sent; frontmost app: \(SendLog.frontmost())")
         } catch {
@@ -294,7 +297,7 @@ enum DesktopSender {
         return false
     }
 
-    private static func setWorktree(_ wanted: Bool, root: AXNode, controls: @escaping () -> [AXNode]) async throws {
+    private static func setWorktree(_ wanted: Bool, environment: String?, root: AXNode, controls: @escaping () -> [AXNode]) async throws {
         let checkbox = { controls().first { $0.role == "AXCheckBox" && $0.label == "Worktree" } }
         if let box = checkbox(), let current = box.number(kAXValueAttribute) {
             SendLog.step("Worktree is \(current == 1 ? "on" : "off"), want \(wanted ? "on" : "off")")
@@ -306,7 +309,14 @@ enum DesktopSender {
         }
         let runsOnPrefix = "Runs on: "
         let picker = { controls().first { $0.role == "AXPopUpButton" && $0.label.hasPrefix(runsOnPrefix) } }
-        guard let shown = picker()?.label else {
+        guard let shown = await poll(timeout: .seconds(1), { picker()?.label }) else {
+            // Claude Desktop 19.39 shows no Runs on menu for SSH environments:
+            // they start with the Worktree choice saved in their settings.
+            if let environment, let saved = DesktopFolderScanner.savedWorktree(for: environment) {
+                SendLog.step("no Runs on menu; \(environment) is saved with Worktree \(saved ? "on" : "off"), want \(wanted ? "on" : "off")")
+                guard saved == wanted else { throw SendError.environmentWorktreeDiffers(environment, isOn: saved) }
+                return
+            }
             if wanted { throw SendError.worktreeNotSet }
             return SendLog.step("no Worktree option; not needed")
         }
@@ -410,7 +420,7 @@ enum DesktopSender {
                 } else {
                     try await chooseEnvironment(env, controls: controls)
                 }
-                if let worktree = query["worktree"] { try await setWorktree(worktree == "1", root: root, controls: controls) }
+                if let worktree = query["worktree"] { try await setWorktree(worktree == "1", environment: query["env"], root: root, controls: controls) }
                 SendLog.step("probe: set env=\(env) worktree=\(query["worktree"] ?? "-")")
                 try? await Task.sleep(for: .milliseconds(500))
                 if let runsOn = controls().first(where: { $0.role == "AXPopUpButton" && $0.label.hasPrefix("Runs on: ") }) {

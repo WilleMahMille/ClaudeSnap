@@ -72,7 +72,9 @@ then Reload Config). Environments listed there come first; set
   picks `claudeEnvironment` by its name in Claude Desktop's environment list
   if set, else `folder` (from the Recent folders list, else the Folder menu,
   else its search field), sets **Worktree** to match
-  **⌘T**, fills in the prompt and presses **Send**, checking each step. It
+  **⌘T** (Claude Desktop only lets you change it for an SSH environment in that
+  environment's settings, so there ClaudeSnap checks the saved choice and
+  stops if it differs), fills in the prompt and presses **Send**, checking each step. It
   only ever writes into the empty prompt of a brand-new session, never into
   an existing conversation. `folder` must be one Claude Desktop can find in
   its Folder menu (start one session there from Claude Desktop once). If a step fails, the reason is shown in the bar and your

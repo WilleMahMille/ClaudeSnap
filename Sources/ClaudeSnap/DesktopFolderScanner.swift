@@ -42,6 +42,13 @@ enum DesktopFolderScanner {
         return DesktopPresets.environments(presetsJSON: presets, sshConfigsJSON: sshConfigs)
     }
 
+    static func savedWorktree(for environment: String) -> Bool? {
+        guard let presets = try? Data(contentsOf: claudeDirectory.appendingPathComponent("ccd-session-presets.json")) else {
+            return nil
+        }
+        return DesktopPresets.savedWorktree(for: environment, presetsJSON: presets)
+    }
+
     /// The config's environments plus every detected folder, if detection is on.
     static func effectiveConfig(_ config: SnapConfig) -> SnapConfig {
         guard config.detectClaudeDesktopFolders else { return config }

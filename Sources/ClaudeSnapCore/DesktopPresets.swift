@@ -31,6 +31,17 @@ public enum DesktopPresets {
             .map(\.environment)
     }
 
+    /// The Worktree choice saved in the named environment's settings, or nil
+    /// if there is none or two accounts' environments of that name disagree.
+    public static func savedWorktree(for name: String, presetsJSON: Data) -> Bool? {
+        guard let root = try? JSONSerialization.jsonObject(with: presetsJSON) as? [String: Any],
+              let accounts = root["byAccount"] as? [String: Any] else { return nil }
+        let presets = accounts.values.flatMap { (($0 as? [String: Any])?["presets"] as? [[String: Any]]) ?? [] }
+        let choices = presets.filter { $0["name"] as? String == name }
+            .map { ($0["settings"] as? [String: Any])?["worktree"] as? Bool }
+        return Set(choices).count == 1 ? choices[0] : nil
+    }
+
     private static func sshHosts(_ data: Data?) -> [String: String] {
         guard let data,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
